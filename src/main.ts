@@ -160,6 +160,8 @@ interface LauncherState {
   launch_priority: "normal" | "high" | "real_time";
   affinity_mask_hex: string | null;
   launch_window_action: string;
+  launch_windowed?: boolean;
+  launch_dx12?: boolean;
   ut4stats_playerid: string | null;
   ut4stats_playername: string | null;
   launcher_token: string | null;
@@ -421,6 +423,13 @@ const state = {
   priority: "normal" as "normal" | "high" | "real_time",
   affinityHex: "",
   launchWindowAction: "minimize" as "minimize" | "close" | "none",
+  // Start the game in a window instead of fullscreen (default OFF; mirrors
+  // launch_windowed). The backend adds the engine's -windowed argument to every
+  // game launch, so no call site here builds it.
+  launchWindowed: false,
+  // Start the game on the DirectX 12 renderer (default OFF; mirrors launch_dx12).
+  // Added by the backend as -dx12, the same way as the windowed switch.
+  launchDx12: false,
   linkedId: null as string | null,
   linkedName: null as string | null,
   launcherToken: null as string | null,
@@ -2109,6 +2118,12 @@ function renderAdvanced() {
           customAffinity ? escape(state.affinityHex) : ""
         }" />
       </label>
+      <label class="discord-rpc-toggle" title="Adds -windowed to every game launch from the launcher. Your in-game display setting is not changed."><input id="launch-windowed" type="checkbox"${
+        state.launchWindowed ? " checked" : ""
+      } /> Launch the game in a window instead of fullscreen</label>
+      <label class="discord-rpc-toggle" title="Adds -dx12 to every game launch from the launcher. The game then renders with DirectX 12 instead of DirectX 11."><input id="launch-dx12" type="checkbox"${
+        state.launchDx12 ? " checked" : ""
+      } /> Use DirectX 12 (-dx12)</label>
       <label class="discord-rpc-toggle"><input id="discord-rpc" type="checkbox"${
         state.discordPresence ? " checked" : ""
       } /> Show my PUG status on Discord (Rich Presence)</label>
@@ -2349,6 +2364,32 @@ function wire() {
     persist();
   });
 
+  // Windowed-launch toggle (persisted to state; read by the backend at launch).
+  const windowed = document.getElementById("launch-windowed") as HTMLInputElement | null;
+  windowed?.addEventListener("change", async () => {
+    const enabled = windowed.checked;
+    try {
+      await invoke("set_launch_windowed", { enabled });
+      state.launchWindowed = enabled;
+    } catch (err) {
+      console.error("set_launch_windowed failed:", err);
+      windowed.checked = state.launchWindowed; // revert the UI to the persisted value
+    }
+  });
+
+  // DirectX 12 toggle (persisted to state; read by the backend at launch).
+  const dx12 = document.getElementById("launch-dx12") as HTMLInputElement | null;
+  dx12?.addEventListener("change", async () => {
+    const enabled = dx12.checked;
+    try {
+      await invoke("set_launch_dx12", { enabled });
+      state.launchDx12 = enabled;
+    } catch (err) {
+      console.error("set_launch_dx12 failed:", err);
+      dx12.checked = state.launchDx12; // revert the UI to the persisted value
+    }
+  });
+
   const rpc = document.getElementById("discord-rpc") as HTMLInputElement | null;
   rpc?.addEventListener("change", () => {
     state.discordPresence = rpc.checked;
@@ -2476,7 +2517,9 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
     const aimNote = opts.aimTrainer ? " — the aim trainer opens once you're signed in" : "";
     status.innerHTML = `<span class="ok">Launched: ${escape(profile.label)} (${escape(
       state.priority === "real_time" ? "real-time" : state.priority,
-    )} priority${state.affinityHex ? `, affinity ${escape(state.affinityHex)}` : ""})${aimNote}</span>`;
+    )} priority${state.affinityHex ? `, affinity ${escape(state.affinityHex)}` : ""}${
+      state.launchWindowed ? ", windowed" : ""
+    }${state.launchDx12 ? ", DirectX 12" : ""})${aimNote}</span>`;
   } catch (err) {
     if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
     const msg = String(err);
@@ -3032,6 +3075,8 @@ function applyPrefs(prefs: LauncherState) {
     prefs.launch_window_action === "close" || prefs.launch_window_action === "none"
       ? prefs.launch_window_action
       : "minimize";
+  state.launchWindowed = prefs.launch_windowed ?? false;
+  state.launchDx12 = prefs.launch_dx12 ?? false;
   state.profileLabel = prefs.launch_profile_label;
   state.linkedId = prefs.ut4stats_playerid;
   state.linkedName = prefs.ut4stats_playername;

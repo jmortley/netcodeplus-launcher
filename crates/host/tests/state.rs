@@ -101,6 +101,8 @@ fn sample_state() -> LauncherState {
         launch_priority: Priority::High,
         affinity_mask_hex: Some("FFC".to_string()),
         launch_window_action: "close".to_string(),
+        launch_windowed: true,
+        launch_dx12: true,
         ut4stats_playerid: Some("76561190000000000".to_string()),
         ut4stats_playername: Some("phantaci".to_string()),
         launcher_token: Some("tok_example".to_string()),
@@ -175,6 +177,10 @@ fn read_partial_json_uses_defaults_for_missing_fields() {
     assert_eq!(state.channel, ncp_host::DEFAULT_CHANNEL);
     assert!(state.local_install.paks.is_empty());
     assert!(state.opted_out.is_empty());
+    // A state file written before the windowed-launch and DirectX 12 settings
+    // existed keeps launching the way it did.
+    assert!(!state.launch_windowed);
+    assert!(!state.launch_dx12);
 }
 
 // ---------- write ----------------------------------------------------

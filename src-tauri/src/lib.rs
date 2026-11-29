@@ -201,6 +201,8 @@ pub fn run() {
             commands::is_game_running,
             commands::load_state,
             commands::save_launch_prefs,
+            commands::set_launch_windowed,
+            commands::set_launch_dx12,
             commands::save_linux_launch,
             commands::save_linux_gpu_accel,
             commands::save_linux_gaming_mode,

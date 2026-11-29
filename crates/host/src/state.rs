@@ -108,6 +108,20 @@ pub struct LauncherState {
     #[serde(default = "default_window_action")]
     pub launch_window_action: String,
 
+    /// Start the game in a window instead of fullscreen. Off by default. When
+    /// on, every game launch from the launcher carries the engine's `-windowed`
+    /// argument (see [`crate::launch::with_window_mode`]); the player's own
+    /// in-game display setting is not changed by it.
+    #[serde(default)]
+    pub launch_windowed: bool,
+
+    /// Start the game on the DirectX 12 renderer instead of the default
+    /// DirectX 11 one. Off by default. When on, every game launch from the
+    /// launcher carries the engine's `-dx12` argument (see
+    /// [`crate::launch::with_dx12`]).
+    #[serde(default)]
+    pub launch_dx12: bool,
+
     /// ut4stats.com player id the user linked (one-time), for fetching
     /// their stats panel. `None` = not linked.
     #[serde(default)]
@@ -377,6 +391,8 @@ impl Default for LauncherState {
             launch_priority: Priority::default(),
             affinity_mask_hex: None,
             launch_window_action: default_window_action(),
+            launch_windowed: false,
+            launch_dx12: false,
             ut4stats_playerid: None,
             ut4stats_playername: None,
             launcher_token: None,
