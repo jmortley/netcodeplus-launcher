@@ -293,7 +293,13 @@ pub(crate) fn install_plugin_dir_zip(
         .parent()
         .ok_or_else(|| PluginInstallError::NoPluginsDir(dest.to_path_buf()))?
         .to_path_buf();
-    fs::create_dir_all(&plugins_dir)?;
+    // Every filesystem step below is annotated with what it was doing and on
+    // which path. A bare "Access is denied" tells neither the user nor us whether
+    // the Plugins folder itself is unwritable (a protected location, or security
+    // software blocking the launcher) or the live plugin folder could not be
+    // moved (a program has a file in it open) — and those need different fixes.
+    fs::create_dir_all(&plugins_dir)
+        .map_err(|e| annotate(e, "create the Plugins folder", &plugins_dir))?;
 
     // Sweep any leftover staging/backup dirs from a previous interrupted run
     // (e.g. a crash, or an earlier failed elevated attempt). Best-effort: a
@@ -305,9 +311,10 @@ pub(crate) fn install_plugin_dir_zip(
     // folder. Unique-ish name; cleaned up on every exit path.
     let staging = plugins_dir.join(format!(".{plugin_name}.staging.{}", std::process::id()));
     if staging.exists() {
-        fs::remove_dir_all(&staging)?;
+        fs::remove_dir_all(&staging)
+            .map_err(|e| annotate(e, "remove an old staging folder", &staging))?;
     }
-    fs::create_dir_all(&staging)?;
+    fs::create_dir_all(&staging).map_err(|e| annotate(e, "create the staging folder", &staging))?;
 
     // Extract; on any failure scrub staging and bail without touching `dest`.
     if let Err(e) = extract_into(zip_path, &staging) {
@@ -331,10 +338,21 @@ pub(crate) fn install_plugin_dir_zip(
     let backup = plugins_dir.join(format!(".{plugin_name}.old.{}", std::process::id()));
     let had_existing = dest.exists();
     if had_existing {
-        if backup.exists() {
-            fs::remove_dir_all(&backup).map_err(|e| annotate(e, "remove stale backup", &backup))?;
+        // If the live folder cannot be moved aside (a program has a file in it
+        // open), drop the staged copy before returning. Left behind, it is a
+        // second complete plugin — its own `.uplugin` and `Binaries/` — sitting
+        // in the engine's Plugins folder next to the live one.
+        let moved_aside = (|| {
+            if backup.exists() {
+                fs::remove_dir_all(&backup)
+                    .map_err(|e| annotate(e, "remove stale backup", &backup))?;
+            }
+            rename_with_retry(dest, &backup).map_err(|e| annotate(e, "move existing aside", dest))
+        })();
+        if let Err(e) = moved_aside {
+            remove_leftover_dir(&staging);
+            return Err(PluginInstallError::Io(e));
         }
-        rename_with_retry(dest, &backup).map_err(|e| annotate(e, "move existing aside", dest))?;
     }
     match rename_with_retry(&staging, dest)
         .map_err(|e| annotate(e, "move new into place", &staging))
@@ -359,7 +377,8 @@ pub(crate) fn install_plugin_dir_zip(
 /// Extract every entry of the ZIP at `zip_path` into `staging`, enforcing the
 /// zip-slip guard. Directory entries create dirs; file entries create files.
 pub(crate) fn extract_into(zip_path: &Path, staging: &Path) -> Result<()> {
-    let file = fs::File::open(zip_path)?;
+    let file = fs::File::open(zip_path)
+        .map_err(|e| annotate(e, "open the downloaded archive", zip_path))?;
     let mut archive = zip::ZipArchive::new(file)?;
 
     for i in 0..archive.len() {
@@ -374,14 +393,17 @@ pub(crate) fn extract_into(zip_path: &Path, staging: &Path) -> Result<()> {
         };
 
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
-            fs::create_dir_all(&out_path)?;
+            fs::create_dir_all(&out_path)
+                .map_err(|e| annotate(e, "create a folder while unpacking", &out_path))?;
             continue;
         }
         if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)
+                .map_err(|e| annotate(e, "create a folder while unpacking", parent))?;
         }
-        let mut out = fs::File::create(&out_path)?;
-        io::copy(&mut entry, &mut out)?;
+        let mut out =
+            fs::File::create(&out_path).map_err(|e| annotate(e, "unpack a file", &out_path))?;
+        io::copy(&mut entry, &mut out).map_err(|e| annotate(e, "unpack a file", &out_path))?;
     }
     Ok(())
 }
@@ -727,6 +749,80 @@ mod tests {
             .file_type()
             .is_symlink());
         assert!(!fs::symlink_metadata(&dll).unwrap().file_type().is_symlink());
+    }
+
+    /// The failure a player reported as "the launcher keeps telling me to close
+    /// the game": a program has a file inside the live plugin folder open, so
+    /// Windows refuses to move the folder aside. The install must fail as a
+    /// permission denial (that is what routes it to the administrator pass), say
+    /// which step and path were refused, leave the old plugin exactly as it was,
+    /// and the lock-holder query must be able to name the program.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_in_the_live_plugin_blocks_the_swap_and_the_error_says_where() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("UT4");
+        let v1 = tmp.path().join("v1.zip");
+        let v2 = tmp.path().join("v2.zip");
+        make_plugin_zip(&v1, br#"{"VersionName":"1"}"#, b"DLL-v1");
+        make_plugin_zip(&v2, br#"{"VersionName":"2"}"#, b"DLL-v2");
+        install_plugin_zip(&v1, &root).unwrap();
+
+        let dest = netcodeplus_dir(&root);
+        let dll = dest.join("Binaries/Win64/UE4-NetcodePlus.dll");
+        let held = fs::File::open(&dll).unwrap();
+
+        let err = install_plugin_zip(&v2, &root).unwrap_err();
+        let PluginInstallError::Io(io_err) = &err else {
+            panic!("expected an I/O error, got {err:?}");
+        };
+        assert_eq!(io_err.kind(), io::ErrorKind::PermissionDenied);
+        let text = err.to_string();
+        assert!(text.contains("move existing aside"), "{text}");
+        assert!(text.contains(&dest.display().to_string()), "{text}");
+
+        // The old plugin is untouched and nothing is left behind next to it.
+        assert_eq!(fs::read(&dll).unwrap(), b"DLL-v1");
+        let leftovers: Vec<_> = fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "NetcodePlus")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        // The program holding the file (this test process) can be named.
+        let holders = crate::lock_holders::programs_holding_files_under(&dest).unwrap();
+        assert!(
+            holders.iter().any(|h| h.pid == std::process::id()),
+            "{holders:?}"
+        );
+
+        // Once the file is released the same install goes through.
+        drop(held);
+        install_plugin_zip(&v2, &root).unwrap();
+        assert_eq!(fs::read(&dll).unwrap(), b"DLL-v2");
+    }
+
+    /// A failure before the swap names its step too. Here the Plugins folder
+    /// cannot be created because a file sits where it should be.
+    #[test]
+    fn a_failure_to_create_the_plugins_folder_names_the_step_and_path() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("UT4");
+        let zip_path = tmp.path().join("NetcodePlus.zip");
+        make_plugin_zip(&zip_path, br#"{"VersionName":"1"}"#, b"DLL");
+        let plugins = crate::install::plugins_dir(&root);
+        fs::create_dir_all(plugins.parent().unwrap()).unwrap();
+        fs::write(&plugins, b"not a folder").unwrap();
+
+        let text = install_plugin_zip(&zip_path, &root)
+            .unwrap_err()
+            .to_string();
+        assert!(text.contains("create the Plugins folder"), "{text}");
+        assert!(text.contains(&plugins.display().to_string()), "{text}");
     }
 
     /// Write a plugin folder whose client DLL contains `dll_bytes`, and return the

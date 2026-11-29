@@ -42,6 +42,62 @@ fn finish(log_path: &Path, log: &str, code: i32) -> i32 {
     code
 }
 
+/// File name of the plugin worker's log, in the temp folder of the account the
+/// worker ran as.
+const INSTALL_LOG_NAME: &str = "ncp-elevated-install.log";
+
+/// Where the plugin worker writes its log — and where the unelevated parent
+/// looks for it afterwards. Both resolve the temp folder themselves, so they
+/// agree whenever the worker ran as the same account (approving the prompt as
+/// an administrator). When the prompt was answered with a *different* account's
+/// password, the worker's temp folder is that account's and the parent finds
+/// nothing fresh here; it says so rather than guessing.
+///
+/// The path is deliberately not an argument to the worker: a caller-chosen
+/// path would hand a lower-integrity caller an administrator-privileged write
+/// to a location of its choosing.
+pub(crate) fn install_log_path() -> std::path::PathBuf {
+    std::env::temp_dir().join(INSTALL_LOG_NAME)
+}
+
+/// The lines of a plugin-worker log that say why it failed, in order, with the
+/// `FAILED: ` label dropped. Everything the worker logs that is not one of its
+/// known progress lines counts, so a failure line added later is shown without
+/// touching this list.
+pub(crate) fn failure_lines(log: &str) -> Vec<String> {
+    const PROGRESS_PREFIXES: [&str; 4] = [
+        "elevated-install: zip=",
+        "verified manifest ",
+        "ok: ",
+        "done: ",
+    ];
+    log.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| !PROGRESS_PREFIXES.iter().any(|p| line.starts_with(p)))
+        .map(|line| line.strip_prefix("FAILED: ").unwrap_or(line).to_string())
+        .collect()
+}
+
+/// Read the worker's failure lines from `log_path`, but only if the log was
+/// written by the run that just finished: its modification time must not be
+/// older than `started` (less a small allowance for coarse file timestamps).
+/// A log left by an earlier run must never be reported as this run's reason.
+/// `None` when the log is missing, stale, unreadable or holds no failure line.
+pub(crate) fn fresh_failure_lines(
+    log_path: &Path,
+    started: std::time::SystemTime,
+) -> Option<Vec<String>> {
+    const TIMESTAMP_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(2);
+    let modified = std::fs::metadata(log_path).ok()?.modified().ok()?;
+    let earliest = started.checked_sub(TIMESTAMP_ALLOWANCE).unwrap_or(started);
+    if modified < earliest {
+        return None;
+    }
+    let lines = failure_lines(&std::fs::read_to_string(log_path).ok()?);
+    (!lines.is_empty()).then_some(lines)
+}
+
 /// The Tauri app identifier — must match `tauri.conf.json`. Used to locate the
 /// persisted state file independently, since the worker has no `AppHandle`.
 const APP_IDENTIFIER: &str = "org.netcodeplus.launcher";
@@ -115,7 +171,7 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
         }
     }
 
-    let log_path = std::env::temp_dir().join("ncp-elevated-install.log");
+    let log_path = install_log_path();
     let mut log = String::new();
 
     let (Some(zip), Some(manifest_path), Some(sig_path), Some(channel)) =
@@ -489,5 +545,81 @@ pub fn run_elevated_install_openal(args: &[String]) -> i32 {
             log.push_str(&format!("FAILED: {e}\n"));
             finish(&log_path, &log, 1)
         }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::{failure_lines, fresh_failure_lines};
+    use std::time::{Duration, SystemTime};
+
+    // Forward-slash paths keep the fixtures readable; the parser does not care.
+    const DENIED: &str = "D:/UT: plugin install I/O error: move existing aside: \
+        D:/UT/UnrealTournament/Plugins/NetcodePlus: Access is denied. (os error 5)";
+
+    fn failed_log() -> String {
+        format!(
+            "elevated-install: zip=C:/T/p.zip channel=stable roots=[\"D:/UT\"]\n\
+             verified manifest seq=94 plugin build=329 sha=abc\n\
+             FAILED: {DENIED}\n\
+             done: 1 failed\n"
+        )
+    }
+
+    #[test]
+    fn only_the_reason_lines_survive_and_lose_their_label() {
+        assert_eq!(failure_lines(&failed_log()), vec![DENIED]);
+        assert_eq!(
+            failure_lines(
+                "elevated-install: zip=z channel=c roots=[]\n\
+                 REJECTED (not a UT4 install root): D:/X\n\
+                 ok: D:/UT\n\
+                 done: 1 failed\n"
+            ),
+            vec!["REJECTED (not a UT4 install root): D:/X"]
+        );
+        assert_eq!(
+            failure_lines(
+                "elevated-install: zip=z channel=c roots=[]\n\
+                 manifest verification FAILED: expired\n"
+            ),
+            vec!["manifest verification FAILED: expired"]
+        );
+        // A clean run has nothing to report.
+        assert!(failure_lines(
+            "elevated-install: zip=z channel=c roots=[]\n\
+             verified manifest seq=1 plugin build=1 sha=a\n\
+             ok: D:/UT\n\
+             done: 0 failed\n"
+        )
+        .is_empty());
+        // A setup line that is not a progress line is a reason too.
+        assert_eq!(
+            failure_lines("elevated-install: missing --zip/--manifest/--sig/--channel\n"),
+            vec!["elevated-install: missing --zip/--manifest/--sig/--channel"]
+        );
+    }
+
+    #[test]
+    fn a_log_from_an_earlier_run_is_never_reported_as_this_runs_reason() {
+        let path = std::env::temp_dir().join(format!("ncp-log-test-{}.log", std::process::id()));
+        std::fs::write(&path, failed_log()).unwrap();
+        let now = SystemTime::now();
+
+        // Written by the run that just finished: reported.
+        let before = now - Duration::from_secs(30);
+        assert_eq!(
+            fresh_failure_lines(&path, before),
+            Some(vec![DENIED.to_string()])
+        );
+        // The run started well after the log was written: it is another run's.
+        let after = now + Duration::from_secs(30);
+        assert_eq!(fresh_failure_lines(&path, after), None);
+
+        // A fresh log with no failure line, and a missing log, both give nothing.
+        std::fs::write(&path, "ok: D:/UT\ndone: 0 failed\n").unwrap();
+        assert_eq!(fresh_failure_lines(&path, before), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(fresh_failure_lines(&path, before), None);
     }
 }

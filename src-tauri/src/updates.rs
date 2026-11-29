@@ -1299,6 +1299,9 @@ pub async fn install_plugin(
     // Roots whose user-level install hit access-denied (Program Files etc.) —
     // batched into ONE elevated pass after the user-writable installs.
     let mut needs_elevation: Vec<std::path::PathBuf> = Vec::new();
+    // What the user-level install said for each of those roots, in the same
+    // order — kept so a failed elevated pass can report both attempts.
+    let mut denied_detail: Vec<String> = Vec::new();
 
     for root in resolve_roots(roots) {
         let root_key = root.to_string_lossy().to_string();
@@ -1368,12 +1371,32 @@ pub async fn install_plugin(
                     // Access-denied = a protected location (Program Files). Defer
                     // to one elevated pass rather than failing; any other error is
                     // a genuine failure for this root.
-                    Err(e) if is_permission_denied(&e) => needs_elevation.push(root.clone()),
-                    Err(e) => outcomes.push(PluginInstallOutcome {
-                        root: root_key,
-                        result: "failed",
-                        detail: e.to_string(),
-                    }),
+                    Err(e) if is_permission_denied(&e) => {
+                        denied_detail.push(e.to_string());
+                        needs_elevation.push(root.clone());
+                    }
+                    Err(e) => {
+                        // A filesystem failure that is not a permission denial is
+                        // most often a file in use; name the program if Windows
+                        // can.
+                        let mut detail = e.to_string();
+                        if matches!(e, ncp_host::PluginInstallError::Io(_)) {
+                            if let Some(names) =
+                                plugin_file_holders(&root).filter(|n| !n.is_empty())
+                            {
+                                detail.push_str(&format!(
+                                    ". These programs have one of the plugin's files open: {}. \
+                                     Close them and try again.",
+                                    names.join(", ")
+                                ));
+                            }
+                        }
+                        outcomes.push(PluginInstallOutcome {
+                            root: root_key,
+                            result: "failed",
+                            detail,
+                        });
+                    }
                 }
             }
         }
@@ -1399,9 +1422,9 @@ pub async fn install_plugin(
                 &state.channel,
                 &needs_elevation,
             ),
-            Err(e) => Err(format!(
+            Err(e) => Err(AdminInstallFailure::NotRun(format!(
                 "could not stage the manifest for the administrator install: {e}"
-            )),
+            ))),
         };
         let _ = std::fs::remove_file(&manifest_path);
         let _ = std::fs::remove_file(&sig_path);
@@ -1424,12 +1447,28 @@ pub async fn install_plugin(
                     });
                 }
             }
-            Err(detail) => {
-                for root in &needs_elevation {
+            Err(failure) => {
+                // Only a pass that ran and failed on a folder is worth asking
+                // "what has this folder's files open" about.
+                let ran_and_failed_on_a_folder = matches!(
+                    &failure,
+                    AdminInstallFailure::Reported { code, .. } if *code < ADMIN_STOPPED_EARLY
+                );
+                for (root, normal_attempt) in needs_elevation.iter().zip(&denied_detail) {
+                    let holders = if ran_and_failed_on_a_folder {
+                        plugin_file_holders(root)
+                    } else {
+                        None
+                    };
                     outcomes.push(PluginInstallOutcome {
                         root: root.to_string_lossy().into_owned(),
                         result: "failed",
-                        detail: detail.clone(),
+                        detail: blocked_install_detail(
+                            root,
+                            normal_attempt,
+                            &failure,
+                            holders.as_deref(),
+                        ),
                     });
                 }
             }
@@ -1660,16 +1699,19 @@ pub(crate) fn is_permission_denied(e: &ncp_host::PluginInstallError) -> bool {
 /// child re-verifies the manifest against the compiled-in trust root itself and
 /// takes the expected hash from the verified manifest, so it trusts none of
 /// these arguments for integrity — they only tell it *what* to verify. Returns
-/// `Ok(())` only if the child reports every root installed (exit code 0); maps a
-/// declined prompt and a non-zero exit to a user-facing error string.
+/// `Ok(())` only if the child reports every root installed (exit code 0). A
+/// non-zero exit comes back with the reason the child logged, when the parent
+/// can read it; a declined prompt or a launch failure comes back as a
+/// ready-made sentence.
 fn elevate_install(
     zip_path: &std::path::Path,
     manifest_path: &std::path::Path,
     sig_path: &std::path::Path,
     channel: &str,
     roots: &[std::path::PathBuf],
-) -> std::result::Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot locate launcher exe: {e}"))?;
+) -> std::result::Result<(), AdminInstallFailure> {
+    let exe = std::env::current_exe()
+        .map_err(|e| AdminInstallFailure::NotRun(format!("cannot locate launcher exe: {e}")))?;
     let mut args = vec![
         "--elevated-install".to_string(),
         "--zip".to_string(),
@@ -1685,19 +1727,365 @@ fn elevate_install(
         args.push("--root".to_string());
         args.push(root.to_string_lossy().into_owned());
     }
+    // The child's log is only this run's if it was written after this point.
+    let started = std::time::SystemTime::now();
     match ncp_host::run_elevated(&exe, &args) {
         Ok(0) => Ok(()),
-        Ok(n) => Err(format!(
-            "the administrator install reported {n} install(s) failed — \
-             close Unreal Tournament and any File Explorer window showing the \
-             plugin folder, then try again"
-        )),
-        Err(ncp_host::ElevateError::Cancelled) => Err(
+        Ok(code) => {
+            let log_path = crate::elevated::install_log_path();
+            Err(AdminInstallFailure::Reported {
+                code,
+                lines: crate::elevated::fresh_failure_lines(&log_path, started),
+                log_path,
+            })
+        }
+        Err(ncp_host::ElevateError::Cancelled) => Err(AdminInstallFailure::NotRun(
             "you declined the administrator prompt, so the protected install \
                  was not updated"
                 .to_string(),
+        )),
+        Err(e) => Err(AdminInstallFailure::NotRun(e.to_string())),
+    }
+}
+
+/// Why the administrator pass did not install the plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AdminInstallFailure {
+    /// It never ran (the prompt was declined, or it could not be started). The
+    /// string is the whole user-facing reason.
+    NotRun(String),
+    /// It ran and exited non-zero.
+    Reported {
+        /// Exit code: the number of install folders that failed, or 125 when it
+        /// stopped before installing anything (it could not verify its inputs).
+        code: u32,
+        /// What it logged about the failure. `None` when the parent found no log
+        /// from this run — typically because the prompt was approved with a
+        /// different account, whose temp folder holds the log.
+        lines: Option<Vec<String>>,
+        /// Where the parent looked for the log.
+        log_path: std::path::PathBuf,
+    },
+}
+
+/// Exit code the administrator pass uses when it stops before installing
+/// anything (see `elevated::run_elevated_install`).
+const ADMIN_STOPPED_EARLY: u32 = 125;
+
+/// The failure text for one install folder whose normal install was refused
+/// and whose administrator install did not succeed either.
+///
+/// It replaces a fixed "close Unreal Tournament and any File Explorer window"
+/// guess with what actually happened: the step and path each attempt was
+/// refused on, and — when Windows can say — the programs that have one of the
+/// plugin's files open. What to do comes first, the details after it.
+///
+/// `normal_attempt` is the error from the unelevated install. `holders` is the
+/// answer to "which programs have a file open in the plugin folder": `None` when
+/// that could not be asked, an empty list when it was asked and none was found.
+pub(crate) fn blocked_install_detail(
+    root: &std::path::Path,
+    normal_attempt: &str,
+    failure: &AdminInstallFailure,
+    holders: Option<&[String]>,
+) -> String {
+    let (code, lines, log_path) = match failure {
+        AdminInstallFailure::NotRun(reason) => return reason.clone(),
+        AdminInstallFailure::Reported {
+            code,
+            lines,
+            log_path,
+        } => (*code, lines.as_deref(), log_path),
+    };
+
+    if code >= ADMIN_STOPPED_EARLY {
+        return match lines {
+            Some(lines) => format!(
+                "the administrator install stopped before installing anything: {}",
+                lines.join("; ")
+            ),
+            None => format!(
+                "the administrator install stopped before installing anything, and its log \
+                 was not found at {}",
+                log_path.display()
+            ),
+        };
+    }
+
+    // The child labels each line with the folder it is about; keep this
+    // folder's lines and drop the label. If none carries the label, show all.
+    let root_text = root.to_string_lossy();
+    let admin_reason = lines.map(|lines| {
+        let label = format!("{root_text}: ");
+        let mine: Vec<&str> = lines
+            .iter()
+            .filter(|l| l.contains(root_text.as_ref()))
+            .map(|l| l.strip_prefix(label.as_str()).unwrap_or(l))
+            .collect();
+        if mine.is_empty() {
+            lines.join("; ")
+        } else {
+            mine.join("; ")
+        }
+    });
+
+    let mut out = String::from("the plugin folder could not be replaced, even as administrator.");
+
+    // Whether the administrator pass is known to have been refused a write. A
+    // folder it declined to touch is not a blocked write — its own line is the
+    // explanation — and when its log is missing we do not know either way.
+    let admin_write_refused = admin_reason.as_deref().map(|r| r.contains("I/O error"));
+    match holders {
+        // A program holding a plugin file is a fact worth stating unless the
+        // administrator pass failed for an unrelated, known reason.
+        Some(names) if !names.is_empty() && admin_write_refused != Some(false) => {
+            out.push_str(&format!(
+                " These programs have one of its files open: {}. Close them and try again.",
+                names.join(", ")
+            ));
+        }
+        // Only narrow it down when both attempts are known to be refused writes.
+        Some(names) if names.is_empty() && admin_write_refused == Some(true) => out.push_str(
+            " No program was found with one of its files open. What is left: security \
+             software blocking the launcher (antivirus, or Windows \"Controlled folder \
+             access\"), a program with the folder itself open, or the folder's permissions.",
         ),
-        Err(e) => Err(e.to_string()),
+        _ => {}
+    }
+
+    out.push_str(" Details: ");
+    match admin_reason {
+        Some(reason) if reason == normal_attempt => out.push_str(&format!(
+            "with and without administrator rights: {normal_attempt}"
+        )),
+        Some(reason) => out.push_str(&format!(
+            "without administrator rights: {normal_attempt}; with administrator rights: {reason}"
+        )),
+        None => out.push_str(&format!(
+            "without administrator rights: {normal_attempt}; the administrator install's own \
+             log was not found at {} (if the prompt was approved with another account's \
+             password, the log is in that account's temp folder)",
+            log_path.display()
+        )),
+    }
+    out
+}
+
+/// How a program holding a plugin file is shown: the name Windows gives the
+/// application, its image name when that adds something, and the process id.
+pub(crate) fn holder_label(app_name: &str, image_name: Option<&str>, pid: u32) -> String {
+    fn bare(s: &str) -> String {
+        let lower = s.trim().to_ascii_lowercase();
+        lower.trim_end_matches(".exe").to_string()
+    }
+    let app = app_name.trim();
+    let image = image_name.map(str::trim).filter(|s| !s.is_empty());
+    match (app.is_empty(), image) {
+        (false, Some(image)) if bare(app) != bare(image) => format!("{app} ({image}, PID {pid})"),
+        (false, _) => format!("{app} (PID {pid})"),
+        (true, Some(image)) => format!("{image} (PID {pid})"),
+        (true, None) => format!("PID {pid}"),
+    }
+}
+
+/// The programs that have a file open in `root`'s NetcodePlus folder, labelled
+/// for display. `None` when Windows could not be asked.
+fn plugin_file_holders(root: &std::path::Path) -> Option<Vec<String>> {
+    let holders = ncp_host::programs_holding_files_under(&ncp_host::netcodeplus_dir(root))?;
+    if holders.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes();
+    Some(
+        holders
+            .iter()
+            .map(|h| {
+                let image = sys
+                    .process(sysinfo::Pid::from_u32(h.pid))
+                    .map(|p| p.name().to_string());
+                holder_label(&h.app_name, image.as_deref(), h.pid)
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod blocked_install_tests {
+    use super::{blocked_install_detail, holder_label, AdminInstallFailure};
+    use std::path::{Path, PathBuf};
+
+    const ROOT: &str = r"D:\Games\UnrealTournament";
+    const DENIED: &str = r"plugin install I/O error: move existing aside: D:\Games\UnrealTournament\UnrealTournament\Plugins\NetcodePlus: Access is denied. (os error 5)";
+
+    fn reported(code: u32, lines: Option<&[&str]>) -> AdminInstallFailure {
+        AdminInstallFailure::Reported {
+            code,
+            lines: lines.map(|l| l.iter().map(|s| (*s).to_string()).collect()),
+            log_path: PathBuf::from(r"C:\Temp\ncp-elevated-install.log"),
+        }
+    }
+
+    #[test]
+    fn a_program_holding_a_file_is_named_and_comes_before_the_details() {
+        let admin = format!("{ROOT}: {DENIED}");
+        let text = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(1, Some(&[&admin])),
+            Some(&["Unreal Editor (UE4Editor.exe, PID 4242)".to_string()]),
+        );
+        let named = text
+            .find("These programs have one of its files open: Unreal Editor (UE4Editor.exe, PID 4242). Close them and try again.")
+            .expect(&text);
+        let details = text.find("Details:").expect(&text);
+        assert!(named < details, "{text}");
+        // Same reason both times: said once, with the step and the path.
+        assert!(
+            text.ends_with(&format!("with and without administrator rights: {DENIED}")),
+            "{text}"
+        );
+        assert!(!text.contains("File Explorer"), "{text}");
+    }
+
+    #[test]
+    fn with_no_holder_found_it_lists_what_is_left_and_claims_no_cause() {
+        let admin = format!(
+            r"{ROOT}: plugin install I/O error: create the staging folder: {ROOT}\UnrealTournament\Plugins\.NetcodePlus.staging.7: Access is denied. (os error 5)"
+        );
+        let text = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(1, Some(&[&admin])),
+            Some(&[]),
+        );
+        assert!(
+            text.contains("No program was found with one of its files open."),
+            "{text}"
+        );
+        assert!(text.contains("Controlled folder access"), "{text}");
+        // The two attempts failed on different steps: both are shown.
+        assert!(
+            text.contains(&format!("without administrator rights: {DENIED}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "with administrator rights: plugin install I/O error: create the staging folder"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn when_the_question_could_not_be_asked_nothing_is_said_about_holders() {
+        let admin = format!("{ROOT}: {DENIED}");
+        let text =
+            blocked_install_detail(Path::new(ROOT), DENIED, &reported(1, Some(&[&admin])), None);
+        assert!(!text.contains("files open"), "{text}");
+        assert!(
+            text.contains("Details: with and without administrator rights"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_missing_admin_log_is_reported_as_missing_not_guessed_at() {
+        let text = blocked_install_detail(Path::new(ROOT), DENIED, &reported(1, None), Some(&[]));
+        assert!(
+            text.contains(&format!("without administrator rights: {DENIED}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(r"log was not found at C:\Temp\ncp-elevated-install.log"),
+            "{text}"
+        );
+        assert!(text.contains("another account's password"), "{text}");
+        // Without the administrator pass's reason, nothing is narrowed down.
+        assert!(!text.contains("What is left"), "{text}");
+        // A program found holding a file is still a fact worth stating.
+        let named = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(1, None),
+            Some(&["Game (PID 9)".to_string()]),
+        );
+        assert!(
+            named.contains("one of its files open: Game (PID 9)"),
+            "{named}"
+        );
+    }
+
+    #[test]
+    fn a_folder_the_admin_pass_refused_gets_no_lock_hint() {
+        let line = format!("REJECTED (not a UT4 install root): {ROOT}");
+        let text = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(1, Some(&[&line])),
+            Some(&["Something (PID 1)".to_string()]),
+        );
+        assert!(!text.contains("files open"), "{text}");
+        assert!(text.contains("REJECTED (not a UT4 install root)"), "{text}");
+    }
+
+    #[test]
+    fn only_this_folders_lines_are_shown_when_several_folders_failed() {
+        let other = r"E:\Other\UnrealTournament";
+        let mine = format!("{ROOT}: {DENIED}");
+        let theirs = format!("{other}: plugin install I/O error: something else");
+        let text = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(2, Some(&[&theirs, &mine])),
+            None,
+        );
+        assert!(!text.contains("something else"), "{text}");
+        assert!(!text.contains(other), "{text}");
+    }
+
+    #[test]
+    fn a_pass_that_stopped_early_says_so_and_gives_its_reason() {
+        let text = blocked_install_detail(
+            Path::new(ROOT),
+            DENIED,
+            &reported(125, Some(&["manifest verification FAILED: expired"])),
+            Some(&[]),
+        );
+        assert_eq!(
+            text,
+            "the administrator install stopped before installing anything: manifest verification FAILED: expired"
+        );
+        let unknown = blocked_install_detail(Path::new(ROOT), DENIED, &reported(125, None), None);
+        assert!(unknown.contains("its log was not found at"), "{unknown}");
+    }
+
+    #[test]
+    fn a_declined_prompt_keeps_its_own_sentence() {
+        let failure = AdminInstallFailure::NotRun("you declined the administrator prompt".into());
+        assert_eq!(
+            blocked_install_detail(Path::new(ROOT), DENIED, &failure, Some(&[])),
+            "you declined the administrator prompt"
+        );
+    }
+
+    #[test]
+    fn holder_labels_add_the_image_name_only_when_it_says_more() {
+        assert_eq!(
+            holder_label("Unreal Editor", Some("UE4Editor.exe"), 7),
+            "Unreal Editor (UE4Editor.exe, PID 7)"
+        );
+        assert_eq!(
+            holder_label("waitfor.exe", Some("waitfor.exe"), 7),
+            "waitfor.exe (PID 7)"
+        );
+        assert_eq!(
+            holder_label("Notepad", Some("notepad"), 7),
+            "Notepad (PID 7)"
+        );
+        assert_eq!(holder_label("Notepad", None, 7), "Notepad (PID 7)");
+        assert_eq!(holder_label("", Some("x.exe"), 7), "x.exe (PID 7)");
+        assert_eq!(holder_label(" ", None, 7), "PID 7");
     }
 }
 
