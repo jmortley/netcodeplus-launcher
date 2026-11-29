@@ -733,9 +733,12 @@ mod detect_tests {
         let (label, resolved, args) = shortcuts::resolve(&lnk).expect("shortcut resolves");
         assert_eq!(label, "Unreal Tournament dx12");
         assert_eq!(args, "UnrealTournament -dx12");
+        // Compare the files, not the spellings: Windows stores the long form of
+        // the target, while the temp directory may be given in its 8.3 short
+        // form (RUNNER~1 on the CI runner).
         assert_eq!(
-            resolved.to_string_lossy().to_ascii_lowercase(),
-            target.to_string_lossy().to_ascii_lowercase()
+            std::fs::canonicalize(&resolved).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
         );
         let install = play_install_from_shortcut(&resolved, &args, fake_mod_paks()).unwrap();
         assert_eq!(install.launch_args, vec!["UnrealTournament", "-dx12"]);
