@@ -31,6 +31,7 @@ pub mod launch;
 // `list_wine_runners` / `resolve_linux_launch` name `WineRunner` / `WineLaunch`
 // in their (un-gated) signatures, so the types must resolve on Windows too.
 pub mod linux;
+pub mod lock_holders;
 pub mod openal_install;
 pub mod pak_install;
 pub mod plugin_install;
@@ -65,9 +66,11 @@ pub use crate::install::{
     UtInstall,
 };
 pub use crate::launch::{
-    affinity_presets, launch, logical_cpus, parse_mask_hex, priority_from_label, AffinityPreset,
-    LaunchOptions, LinuxLaunchSettings, Priority,
+    affinity_presets, launch, logical_cpus, parse_mask_hex, priority_from_label, with_dx12,
+    with_window_mode, AffinityPreset, LaunchOptions, LinuxLaunchSettings, Priority, DX12_ARG,
+    WINDOWED_ARG,
 };
+pub use crate::lock_holders::{programs_holding_files_under, LockHolder};
 pub use crate::openal_install::{
     install_openal_binaries, install_openal_binaries_verified, install_openal_config,
     install_openal_zip, openal_binaries_file_count, OpenalConfigSummary, OpenalInstallError,

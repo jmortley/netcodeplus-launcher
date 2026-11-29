@@ -90,13 +90,17 @@ pub fn launch_game(
         priority: ncp_host::priority_from_label(&priority),
         affinity_mask,
     };
+    let saved = ncp_host::state::read(&state_path(&app)?).ok().flatten();
+    // "Launch the game in a window" and "Use DirectX 12" (Settings). Applied
+    // here rather than where each caller builds its arguments, so Play, the aim
+    // trainer, server joins and PUG connects all honour them.
+    let windowed = saved.as_ref().is_some_and(|s| s.launch_windowed);
+    let dx12 = saved.as_ref().is_some_and(|s| s.launch_dx12);
+    let args = ncp_host::with_window_mode(ncp_host::with_dx12(args, dx12), windowed);
     // Linux only: an explicit Wine/Proton override (prefix + runner) the user set
     // in Settings takes precedence over Lutris auto-detection. `None` on Windows
     // and for the auto-detect happy path.
-    let linux_launch = ncp_host::state::read(&state_path(&app)?)
-        .ok()
-        .flatten()
-        .and_then(|s| s.linux_launch);
+    let linux_launch = saved.and_then(|s| s.linux_launch);
     // Extra environment for the child. Carries the login credential when the
     // installed plugin picks it up from there instead of the command line —
     // the command line is logged and put in crash reports, the environment is not.
@@ -127,8 +131,12 @@ pub fn launch_game(
     // BEFORE the window action below — "close" exits this process, and the
     // watchdog must already be spawned (it survives the launcher's exit).
     // Best-effort and a no-op off Linux: must never fail a successful launch.
-    if let Ok(path) = state_path(&app) {
-        crate::gaming_mode::engage_after_launch(&path);
+    // Not for a windowed launch: the watchdog's job is to force the game window
+    // fullscreen, which would undo the window the player just asked for.
+    if !windowed {
+        if let Ok(path) = state_path(&app) {
+            crate::gaming_mode::engage_after_launch(&path);
+        }
     }
 
     // Game launched — apply the user's window preference. Best-effort: a window
@@ -315,6 +323,12 @@ pub fn launch_game_elevated(
     // sanitisation here: the elevated child is created by the shell with a
     // fresh elevated environment, not this process's.)
     shadow_gate(&exe)?;
+    // Same "launch in a window" and "use DirectX 12" settings as the normal
+    // launch path.
+    let saved = ncp_host::state::read(&state_path(&app)?).ok().flatten();
+    let windowed = saved.as_ref().is_some_and(|s| s.launch_windowed);
+    let dx12 = saved.as_ref().is_some_and(|s| s.launch_dx12);
+    let args = ncp_host::with_window_mode(ncp_host::with_dx12(args, dx12), windowed);
     std::thread::spawn(move || {
         let _ = ncp_host::run_elevated(&exe, &args);
     });
@@ -533,6 +547,30 @@ pub fn save_linux_gpu_accel(app: tauri::AppHandle, enabled: bool) -> Result<(), 
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
     state.linux_gpu_accel = Some(enabled);
+    ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
+}
+
+/// Save whether the game is launched in a window instead of fullscreen. Read at
+/// game-launch time, so the next launch picks it up.
+#[tauri::command]
+pub fn set_launch_windowed(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let path = state_path(&app)?;
+    let mut state = ncp_host::state::read(&path)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    state.launch_windowed = enabled;
+    ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
+}
+
+/// Save whether the game is launched on the DirectX 12 renderer. Read at
+/// game-launch time, so the next launch picks it up.
+#[tauri::command]
+pub fn set_launch_dx12(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let path = state_path(&app)?;
+    let mut state = ncp_host::state::read(&path)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    state.launch_dx12 = enabled;
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 

@@ -97,6 +97,58 @@ pub struct LaunchOptions {
     pub affinity_mask: Option<u64>,
 }
 
+/// The engine argument that starts the game in a window. UE4 reads it (as
+/// `-Windowed`, case-insensitively) when it creates the game window and again
+/// when the game applies its saved display settings at startup, so it wins over
+/// a saved fullscreen setting for that run without rewriting the setting.
+pub const WINDOWED_ARG: &str = "-windowed";
+
+/// Launch arguments with the "start in a window" choice applied.
+///
+/// With `windowed` off the arguments come back unchanged. With it on,
+/// [`WINDOWED_ARG`] is appended unless the arguments already ask for a window
+/// (a launch profile taken from a shortcut may). Nothing is ever removed: the
+/// engine checks for the windowed argument before the fullscreen one, so a
+/// `-fullscreen` already present is simply outranked.
+#[must_use]
+pub fn with_window_mode(mut args: Vec<String>, windowed: bool) -> Vec<String> {
+    if windowed && !args.iter().any(|a| is_windowed_arg(a)) {
+        args.push(WINDOWED_ARG.to_string());
+    }
+    args
+}
+
+/// Whether `arg` is the engine's windowed switch.
+fn is_windowed_arg(arg: &str) -> bool {
+    is_switch(arg, &["windowed"])
+}
+
+/// The engine argument that selects the DirectX 12 renderer on Windows instead
+/// of the default DirectX 11 one. The engine accepts `-d3d12` as well.
+pub const DX12_ARG: &str = "-dx12";
+
+/// Launch arguments with the "use DirectX 12" choice applied.
+///
+/// With `dx12` off the arguments come back unchanged — a launch profile that
+/// already carries the switch keeps it. With it on, [`DX12_ARG`] is appended
+/// unless either spelling of the switch is already there.
+#[must_use]
+pub fn with_dx12(mut args: Vec<String>, dx12: bool) -> Vec<String> {
+    if dx12 && !args.iter().any(|a| is_switch(a, &["dx12", "d3d12"])) {
+        args.push(DX12_ARG.to_string());
+    }
+    args
+}
+
+/// Whether `arg` is one of the engine switches in `names`. The engine accepts a
+/// switch with either a `-` or a `/` in front and ignores case; it must be the
+/// whole argument (`-windowed=1` and `-windowedfullscreen` are other things).
+fn is_switch(arg: &str, names: &[&str]) -> bool {
+    arg.strip_prefix('-')
+        .or_else(|| arg.strip_prefix('/'))
+        .is_some_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
+}
+
 /// Number of logical processors, for computing affinity presets.
 #[must_use]
 pub fn logical_cpus() -> usize {
@@ -351,6 +403,91 @@ fn wine_binary() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn windowed_off_leaves_the_arguments_alone() {
+        let given = args(&[
+            "UnrealTournament",
+            "-epicapp=UnrealTournamentDev",
+            "-fullscreen",
+        ]);
+        assert_eq!(with_window_mode(given.clone(), false), given);
+        assert_eq!(with_window_mode(Vec::new(), false), Vec::<String>::new());
+    }
+
+    #[test]
+    fn windowed_on_appends_the_switch_once_and_removes_nothing() {
+        assert_eq!(
+            with_window_mode(args(&["UnrealTournament", "-dx12"]), true),
+            args(&["UnrealTournament", "-dx12", "-windowed"])
+        );
+        // A fullscreen switch stays; the engine checks windowed first.
+        assert_eq!(
+            with_window_mode(args(&["UnrealTournament", "-fullscreen"]), true),
+            args(&["UnrealTournament", "-fullscreen", "-windowed"])
+        );
+        assert_eq!(with_window_mode(Vec::new(), true), args(&["-windowed"]));
+    }
+
+    #[test]
+    fn windowed_on_does_not_repeat_a_switch_the_profile_already_has() {
+        for existing in ["-windowed", "-Windowed", "-WINDOWED", "/windowed"] {
+            let given = args(&["UnrealTournament", existing, "-dx12"]);
+            assert_eq!(with_window_mode(given.clone(), true), given, "{existing}");
+        }
+        // Look-alikes are not the switch.
+        for other in [
+            "windowed",
+            "-windowedfullscreen",
+            "-windowed=1",
+            "--windowed",
+        ] {
+            let out = with_window_mode(args(&["UnrealTournament", other]), true);
+            assert_eq!(out.last().map(String::as_str), Some("-windowed"), "{other}");
+            assert_eq!(out.len(), 3, "{other}");
+        }
+    }
+
+    #[test]
+    fn dx12_off_leaves_the_arguments_alone_even_when_a_profile_has_it() {
+        let given = args(&["UnrealTournament", "-dx12"]);
+        assert_eq!(with_dx12(given.clone(), false), given);
+        assert_eq!(with_dx12(Vec::new(), false), Vec::<String>::new());
+    }
+
+    #[test]
+    fn dx12_on_appends_the_switch_unless_either_spelling_is_there() {
+        assert_eq!(
+            with_dx12(args(&["UnrealTournament"]), true),
+            args(&["UnrealTournament", "-dx12"])
+        );
+        for existing in ["-dx12", "-DX12", "/dx12", "-d3d12", "-D3D12"] {
+            let given = args(&["UnrealTournament", existing]);
+            assert_eq!(with_dx12(given.clone(), true), given, "{existing}");
+        }
+        // Look-alikes are not the switch.
+        for other in ["dx12", "-dx11", "-dx12=1"] {
+            let out = with_dx12(args(&["UnrealTournament", other]), true);
+            assert_eq!(out, args(&["UnrealTournament", other, "-dx12"]), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_two_launch_options_combine_in_either_order() {
+        let base = args(&["UnrealTournament"]);
+        assert_eq!(
+            with_window_mode(with_dx12(base.clone(), true), true),
+            args(&["UnrealTournament", "-dx12", "-windowed"])
+        );
+        assert_eq!(
+            with_dx12(with_window_mode(base, true), true),
+            args(&["UnrealTournament", "-windowed", "-dx12"])
+        );
+    }
 
     #[test]
     fn exclude_first_two_cores_on_12_matches_ffc() {

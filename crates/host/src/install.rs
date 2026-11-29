@@ -388,6 +388,37 @@ fn group_by_root(
     out
 }
 
+/// Join a shortcut's base path and its common path suffix with exactly one
+/// backslash between them. An empty suffix leaves the base as it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn join_base_and_suffix(base: &str, suffix: &str) -> String {
+    if suffix.is_empty() {
+        return base.to_string();
+    }
+    format!(
+        "{}\\{}",
+        base.trim_end_matches('\\'),
+        suffix.trim_start_matches('\\')
+    )
+}
+
+/// Pick between the local and the network form of a shortcut's target (see
+/// `shortcuts::shortcut_target` for why both can exist). The local path wins
+/// when it exists on this machine; otherwise the network form; otherwise
+/// whatever local path there is, so the caller's own validation rejects it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn choose_shortcut_target(
+    local: Option<String>,
+    network: Option<String>,
+    exists: impl Fn(&str) -> bool,
+) -> Option<String> {
+    match (local, network) {
+        (Some(l), _) if exists(&l) => Some(l),
+        (_, Some(n)) => Some(n),
+        (l, None) => l,
+    }
+}
+
 /// Windows desktop-shortcut resolution (`.lnk` parsing via the pure-Rust
 /// `lnk` crate — no `unsafe`, no COM).
 #[cfg(windows)]
@@ -416,9 +447,52 @@ mod shortcuts {
         dirs
     }
 
+    /// The path a shortcut points at, preferring its LOCAL form.
+    ///
+    /// When the drive a shortcut's target lives on is also shared on the
+    /// network, Windows records the target twice in the `.lnk`: as a local path
+    /// (`D:\Games\…`) and as a network path through that share
+    /// (`\\THISPC\ShareName\Games\…`). The `lnk` crate's `link_target()` returns
+    /// the network form whenever it is present. Using it sends every read and
+    /// write for a game on the player's own disk through their own file share,
+    /// where the share's permissions apply — and a share is read-only for
+    /// everyone unless the owner changed that. The plugin then installs neither
+    /// normally nor as administrator, with nothing for the player to close.
+    ///
+    /// So take the local path when the shortcut has one and it exists here, and
+    /// fall back to the network form only for a target that really is remote (a
+    /// mapped drive: no local path in the shortcut) or whose local path is not
+    /// on this machine (a shortcut copied from another PC).
+    fn shortcut_target(link: &ShellLink) -> Option<String> {
+        let info = link.link_info().as_ref()?;
+        let flags = info.link_info_flags();
+        let suffix = info
+            .common_path_suffix_unicode()
+            .as_deref()
+            .unwrap_or_else(|| info.common_path_suffix());
+        let local = if flags.has_volume_id_and_local_base_path() {
+            info.local_base_path_unicode()
+                .as_deref()
+                .or_else(|| info.local_base_path())
+                .map(|base| super::join_base_and_suffix(base, suffix))
+        } else {
+            None
+        };
+        // `link_target()` panics on a shortcut whose flags promise a field the
+        // file does not carry, so only call it when its input is really there.
+        let has_network = flags.has_common_network_relative_link_and_path_suffix()
+            && info.common_network_relative_link().is_some();
+        let network = if has_network {
+            link.link_target()
+        } else {
+            None
+        };
+        super::choose_shortcut_target(local, network, |p| Path::new(p).exists())
+    }
+
     /// Parse one `.lnk` into `(label, target, args)`. `None` if it can't
     /// be parsed or carries no resolvable target path.
-    fn resolve(path: &Path) -> Option<(String, PathBuf, String)> {
+    pub(super) fn resolve(path: &Path) -> Option<(String, PathBuf, String)> {
         let link = match ShellLink::open(path, WINDOWS_1252) {
             Ok(l) => l,
             Err(e) => {
@@ -426,7 +500,7 @@ mod shortcuts {
                 return None;
             }
         };
-        let target = link.link_target()?;
+        let target = shortcut_target(&link)?;
         let args = link
             .string_data()
             .command_line_arguments()
@@ -573,6 +647,101 @@ mod detect_tests {
             .join("Binaries")
             .join("Win64")
             .join(SHIPPING_EXE)
+    }
+
+    #[test]
+    fn base_and_suffix_join_with_exactly_one_backslash() {
+        assert_eq!(
+            join_base_and_suffix(r"D:\", r"Games\UT\x.exe"),
+            r"D:\Games\UT\x.exe"
+        );
+        assert_eq!(
+            join_base_and_suffix(r"D:\Games", r"UT\x.exe"),
+            r"D:\Games\UT\x.exe"
+        );
+        assert_eq!(
+            join_base_and_suffix(r"D:\Games\", r"\UT\x.exe"),
+            r"D:\Games\UT\x.exe"
+        );
+        assert_eq!(
+            join_base_and_suffix(r"D:\Games\UT\x.exe", ""),
+            r"D:\Games\UT\x.exe"
+        );
+    }
+
+    /// The reported failure: the game is on the player's own drive, the drive is
+    /// also shared, and the shortcut therefore carries both a local path and a
+    /// path through the share. The local one must win, or every write goes
+    /// through the share's permissions and the plugin can never be replaced.
+    #[test]
+    fn a_shortcut_with_both_forms_resolves_to_the_local_path() {
+        let local = r"D:\Games\UT\Engine\Binaries\Win64\UE4-Win64-Shipping.exe".to_string();
+        let network =
+            r"\\THISPC\Share\Games\UT\Engine\Binaries\Win64\UE4-Win64-Shipping.exe".to_string();
+        assert_eq!(
+            choose_shortcut_target(Some(local.clone()), Some(network.clone()), |_| true),
+            Some(local.clone())
+        );
+        // A shortcut copied from another PC: its local path is not here, the
+        // network one is the only way to reach the target.
+        assert_eq!(
+            choose_shortcut_target(Some(local.clone()), Some(network.clone()), |_| false),
+            Some(network.clone())
+        );
+        // A target on a mapped drive has no local form at all.
+        assert_eq!(
+            choose_shortcut_target(None, Some(network.clone()), |_| true),
+            Some(network)
+        );
+        // An ordinary local shortcut, including one whose target has since gone
+        // (the caller's install check rejects that).
+        assert_eq!(
+            choose_shortcut_target(Some(local.clone()), None, |_| true),
+            Some(local.clone())
+        );
+        assert_eq!(
+            choose_shortcut_target(Some(local.clone()), None, |_| false),
+            Some(local)
+        );
+        assert_eq!(choose_shortcut_target(None, None, |_| true), None);
+    }
+
+    /// A shortcut written by Windows itself (the same COM object Explorer uses)
+    /// to a real local file must still resolve to that file, with its
+    /// arguments, through the new local-first path.
+    #[cfg(windows)]
+    #[test]
+    fn a_shortcut_written_by_windows_resolves_to_its_local_target() {
+        let tmp = TempDir::new().unwrap();
+        build_play_install(tmp.path());
+        let target = shipping_target(tmp.path());
+        let lnk = tmp.path().join("Unreal Tournament dx12.lnk");
+        let script = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Arguments='UnrealTournament -dx12';$s.Save()",
+            lnk.display(),
+            target.display()
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .status()
+            .unwrap();
+        assert!(
+            status.success() && lnk.is_file(),
+            "could not write the test shortcut"
+        );
+
+        let (label, resolved, args) = shortcuts::resolve(&lnk).expect("shortcut resolves");
+        assert_eq!(label, "Unreal Tournament dx12");
+        assert_eq!(args, "UnrealTournament -dx12");
+        // Compare the files, not the spellings: Windows stores the long form of
+        // the target, while the temp directory may be given in its 8.3 short
+        // form (RUNNER~1 on the CI runner).
+        assert_eq!(
+            std::fs::canonicalize(&resolved).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
+        );
+        let install = play_install_from_shortcut(&resolved, &args, fake_mod_paks()).unwrap();
+        assert_eq!(install.launch_args, vec!["UnrealTournament", "-dx12"]);
     }
 
     #[test]
