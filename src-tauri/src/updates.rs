@@ -193,35 +193,19 @@ pub fn dismiss_announcement(app: tauri::AppHandle, id: String) -> Result<(), Str
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
-/// Fetch the manifest + signature, verify against the trust root, and advance
-/// the persisted replay floor — the shared core of F1 and F2.
-///
-/// Returns the verified [`ncp_manifest::Manifest`] together with the persisted
-/// [`ncp_host::LauncherState`] (already reflecting the advanced sequence floor,
-/// so callers can read `channel` / `local_install` / `opted_out` from it). The
-/// state file is written only when the floor actually moved.
-///
-/// Keeping this private means the verified manifest never leaves Rust; the
-/// public commands return summaries built from it.
-pub(crate) async fn fetch_verify(
-    app: &AppHandle,
+/// Fetch the live manifest with both signatures and verify it against the
+/// compiled-in trust root. No state is read or written here, so the whole
+/// network-and-verify path can be exercised on its own (see `live_channel`).
+async fn fetch_signed_manifest(
+    min_sequence: u64,
 ) -> Result<
     (
         ncp_manifest::Manifest,
-        ncp_host::LauncherState,
         String,
         ncp_manifest::ManifestSignatures,
     ),
     String,
 > {
-    // Load persisted state for the channel + the replay floor. A missing state
-    // file is a legitimate first run (floor 0, default channel).
-    let path = state_path(app)?;
-    let mut state = ncp_host::state::read(&path)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    let min_sequence = state.highest_manifest_sequence;
-
     // Fetch the manifest JSON and its detached signatures. All are small; the
     // bounded fetch caps the body so a hostile host cannot stream us gigabytes.
     // The URLs are untrusted — the signature is the gate.
@@ -259,6 +243,40 @@ pub(crate) async fn fetch_verify(
         min_sequence,
     )
     .map_err(|e| e.to_string())?;
+
+    Ok((manifest, json, signatures))
+}
+
+/// Fetch the manifest + signature, verify against the trust root, and advance
+/// the persisted replay floor — the shared core of F1 and F2.
+///
+/// Returns the verified [`ncp_manifest::Manifest`] together with the persisted
+/// [`ncp_host::LauncherState`] (already reflecting the advanced sequence floor,
+/// so callers can read `channel` / `local_install` / `opted_out` from it). The
+/// state file is written only when the floor actually moved.
+///
+/// Keeping this private means the verified manifest never leaves Rust; the
+/// public commands return summaries built from it.
+pub(crate) async fn fetch_verify(
+    app: &AppHandle,
+) -> Result<
+    (
+        ncp_manifest::Manifest,
+        ncp_host::LauncherState,
+        String,
+        ncp_manifest::ManifestSignatures,
+    ),
+    String,
+> {
+    // Load persisted state for the channel + the replay floor. A missing state
+    // file is a legitimate first run (floor 0, default channel).
+    let path = state_path(app)?;
+    let mut state = ncp_host::state::read(&path)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let min_sequence = state.highest_manifest_sequence;
+
+    let (manifest, json, signatures) = fetch_signed_manifest(min_sequence).await?;
 
     // The manifest verified and passed every invariant. Advance the replay
     // floor and persist, so a later run rejects any lower-sequence replay.
@@ -2570,5 +2588,32 @@ mod announcement_tests {
             .onboarding
             .mark_seen(vec![announcement_seen_key("seen")]);
         assert_eq!(ids(&state, &all), vec!["live"]);
+    }
+}
+
+/// Checks against the real, published update channel. Ignored by default so CI
+/// never depends on it. Run before releasing a launcher and after publishing a
+/// manifest:
+///
+/// ```text
+/// cargo test -p netcodeplus-launcher --lib live_channel -- --ignored --nocapture
+/// ```
+#[cfg(test)]
+mod live_channel {
+    use super::fetch_signed_manifest;
+
+    #[test]
+    #[ignore = "needs the network and the published manifest"]
+    fn the_published_manifest_passes_both_signatures() {
+        let (manifest, ..) = tauri::async_runtime::block_on(fetch_signed_manifest(0)).unwrap();
+        println!(
+            "live manifest seq {} verified; expires {}",
+            manifest.sequence, manifest.expires_at
+        );
+
+        // The replay floor still applies on top of valid signatures.
+        let err =
+            tauri::async_runtime::block_on(fetch_signed_manifest(manifest.sequence + 1)).err();
+        assert!(err.is_some(), "an older sequence must be refused");
     }
 }
