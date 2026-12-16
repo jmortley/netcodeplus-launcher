@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-host"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "dirs",
  "lnk",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-manifest"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-net"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-planner"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "chrono",
  "ncp-manifest",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "netcodeplus-launcher"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "chrono",
  "dirs",
