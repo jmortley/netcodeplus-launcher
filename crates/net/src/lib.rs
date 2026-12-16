@@ -17,6 +17,7 @@ mod client;
 mod download;
 mod error;
 mod fetch;
+mod tls;
 
 pub use crate::client::{Client, ClientConfig};
 pub use crate::download::{download, download_resumable, hash_file, DownloadOutcome};

@@ -8,10 +8,13 @@ use std::collections::HashMap;
 use std::io::Cursor;
 
 use chrono::{DateTime, Duration, Utc};
+use fips205::slh_dsa_sha2_256s as slh;
+use fips205::traits::{SerDes, Signer};
 use minisign::{sign, KeyPair, PublicKeyBox, SignatureBox};
 use minisign_verify::PublicKey;
 use ncp_manifest::{
-    Channel, Error, LauncherEntry, Manifest, ManifestPak, Sha256Digest, SUPPORTED_SCHEMA_VERSION,
+    slh_dsa, Channel, Error, LauncherEntry, Manifest, ManifestPak, ManifestSignatures,
+    Sha256Digest, SlhDsaPublicKey, TrustRoot, SUPPORTED_SCHEMA_VERSION,
 };
 use semver::{Version, VersionReq};
 
@@ -19,7 +22,20 @@ use semver::{Version, VersionReq};
 
 struct TestKeys {
     keypair: KeyPair,
-    verify_pk: PublicKey,
+    slh_secret: slh::PrivateKey,
+    trust: TrustRoot,
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn fresh_slh_keys() -> (SlhDsaPublicKey, slh::PrivateKey) {
+    let (public, secret) =
+        slh::try_keygen_with_rng(&mut rand_core::OsRng).expect("slh-dsa keygen should not fail");
+    let public = SlhDsaPublicKey::from_base64(&base64(&public.into_bytes())).unwrap();
+    (public, secret)
 }
 
 fn fresh_keys() -> TestKeys {
@@ -27,19 +43,39 @@ fn fresh_keys() -> TestKeys {
     // passed directly to `sign()` without a password unlock step.
     let kp = KeyPair::generate_unencrypted_keypair().expect("keypair generation should not fail");
     let pk_box: PublicKeyBox = kp.pk.to_box().expect("pk to box");
-    let verify_pk =
+    let minisign =
         PublicKey::decode(&pk_box.to_string()).expect("pubkey roundtrip should not fail");
+    let (slh_public, slh_secret) = fresh_slh_keys();
     TestKeys {
         keypair: kp,
-        verify_pk,
+        slh_secret,
+        trust: TrustRoot {
+            minisign,
+            slh_dsa: vec![slh_public],
+        },
     }
 }
 
-fn sign_blob(data: &[u8], keys: &TestKeys) -> String {
+fn minisign_blob(data: &[u8], keys: &TestKeys) -> String {
     let cursor = Cursor::new(data);
     let sig_box: SignatureBox =
         sign(None, &keys.keypair.sk, cursor, None, None).expect("signing should not fail");
     sig_box.into_string()
+}
+
+fn slh_blob(data: &[u8], secret: &slh::PrivateKey, context: &[u8]) -> String {
+    let sig = secret
+        .try_sign_with_rng(&mut rand_core::OsRng, data, context, true)
+        .expect("slh-dsa signing should not fail");
+    format!("{}\n{}\n", slh_dsa::ALGORITHM, base64(&sig))
+}
+
+/// Both signatures, as a correct publish carries them.
+fn sign_blob(data: &[u8], keys: &TestKeys) -> ManifestSignatures {
+    ManifestSignatures {
+        minisig: minisign_blob(data, keys),
+        slh_dsa: slh_blob(data, &keys.slh_secret, slh_dsa::CONTEXT),
+    }
 }
 
 fn current_launcher() -> Version {
@@ -96,9 +132,8 @@ fn valid_manifest_round_trips() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("manifest should verify");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("manifest should verify");
     assert_eq!(loaded, manifest);
 }
 
@@ -134,9 +169,8 @@ fn dependent_pak_with_versionreq_round_trips() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("manifest with dep should verify");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("manifest with dep should verify");
     assert_eq!(loaded, manifest);
 }
 
@@ -164,9 +198,8 @@ fn launcher_entry_with_sha256_survives_verification() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("manifest with a hash-pinned launcher should verify");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("manifest with a hash-pinned launcher should verify");
     let launcher = loaded.launcher.expect("launcher entry present");
     assert_eq!(launcher.version, Version::parse("1.4.1").unwrap());
     assert_eq!(launcher.size_bytes, Some(12_345_678));
@@ -193,9 +226,8 @@ fn launcher_entry_without_sha256_verifies_as_notify_only() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("notify-only launcher entry should verify");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("notify-only launcher entry should verify");
     let launcher = loaded.launcher.expect("launcher entry present");
     assert!(launcher.sha256.is_none());
     assert!(launcher.size_bytes.is_none());
@@ -224,7 +256,7 @@ fn pak_filename_with_parent_traversal_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(
         matches!(err, Error::UnsafePakFilename { .. }),
@@ -241,7 +273,7 @@ fn pak_filename_with_absolute_path_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(
         matches!(err, Error::UnsafePakFilename { .. }),
@@ -263,7 +295,7 @@ fn signature_made_with_wrong_key_is_rejected() {
     let err = Manifest::load_and_verify(
         &json,
         &sig,
-        &trusted_keys.verify_pk,
+        &trusted_keys.trust,
         now,
         &current_launcher(),
         0,
@@ -284,15 +316,8 @@ fn payload_tampered_after_signing_is_rejected() {
     let last = tampered.last_mut().expect("json non-empty");
     *last = last.wrapping_add(1);
 
-    let err = Manifest::load_and_verify(
-        &tampered,
-        &sig,
-        &keys.verify_pk,
-        now,
-        &current_launcher(),
-        0,
-    )
-    .unwrap_err();
+    let err = Manifest::load_and_verify(&tampered, &sig, &keys.trust, now, &current_launcher(), 0)
+        .unwrap_err();
     assert!(matches!(err, Error::SignatureInvalid), "got {err:?}");
 }
 
@@ -304,21 +329,194 @@ fn malformed_signature_is_rejected_before_json_parse() {
     let now = Utc::now();
     let keys = fresh_keys();
     let json = b"this is not even json".to_vec();
-    let bogus_sig = "not a minisign signature";
+    let bogus_sig = ManifestSignatures {
+        minisig: "not a minisign signature".into(),
+        slh_dsa: "not an slh-dsa signature either".into(),
+    };
 
-    let err = Manifest::load_and_verify(
-        &json,
-        bogus_sig,
-        &keys.verify_pk,
-        now,
-        &current_launcher(),
-        0,
-    )
-    .unwrap_err();
+    let err =
+        Manifest::load_and_verify(&json, &bogus_sig, &keys.trust, now, &current_launcher(), 0)
+            .unwrap_err();
     assert!(
         matches!(err, Error::SignatureMalformed(_)),
         "expected SignatureMalformed, got {err:?}"
     );
+}
+
+// ---------- the second (SLH-DSA) signature ----------------------------
+
+/// Verify `json` with `sigs`, expecting failure.
+fn rejected(json: &[u8], sigs: &ManifestSignatures, trust: &TrustRoot) -> Error {
+    Manifest::load_and_verify(json, sigs, trust, Utc::now(), &current_launcher(), 0).unwrap_err()
+}
+
+#[test]
+fn a_valid_minisign_signature_alone_is_not_enough() {
+    // The case this signature exists for: someone who can forge Ed25519 has
+    // everything right except the second signature.
+    let keys = fresh_keys();
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let good = sign_blob(&json, &keys);
+
+    let missing = ManifestSignatures {
+        slh_dsa: String::new(),
+        ..good.clone()
+    };
+    let err = rejected(&json, &missing, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureMalformed(_)), "{err:?}");
+
+    let (_, stranger) = fresh_slh_keys();
+    let forged = ManifestSignatures {
+        slh_dsa: slh_blob(&json, &stranger, slh_dsa::CONTEXT),
+        ..good
+    };
+    let err = rejected(&json, &forged, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn a_valid_slh_dsa_signature_alone_is_not_enough() {
+    let keys = fresh_keys();
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let sigs = ManifestSignatures {
+        minisig: minisign_blob(&json, &fresh_keys()),
+        slh_dsa: slh_blob(&json, &keys.slh_secret, slh_dsa::CONTEXT),
+    };
+    let err = rejected(&json, &sigs, &keys.trust);
+    assert!(matches!(err, Error::SignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn the_second_signature_covers_the_exact_manifest_bytes() {
+    // minisign is re-made over the changed bytes, so only the SLH-DSA check
+    // can catch the change.
+    let keys = fresh_keys();
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let mut changed = json.clone();
+    changed.push(b' ');
+    let sigs = ManifestSignatures {
+        minisig: minisign_blob(&changed, &keys),
+        slh_dsa: slh_blob(&json, &keys.slh_secret, slh_dsa::CONTEXT),
+    };
+    let err = rejected(&changed, &sigs, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn a_signature_made_for_another_purpose_is_rejected() {
+    let keys = fresh_keys();
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let sigs = ManifestSignatures {
+        slh_dsa: slh_blob(&json, &keys.slh_secret, b""),
+        ..sign_blob(&json, &keys)
+    };
+    let err = rejected(&json, &sigs, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn the_backup_key_is_accepted_and_an_empty_key_list_never_is() {
+    let mut keys = fresh_keys();
+    let (backup_public, backup_secret) = fresh_slh_keys();
+    keys.trust.slh_dsa.push(backup_public);
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let sigs = ManifestSignatures {
+        slh_dsa: slh_blob(&json, &backup_secret, slh_dsa::CONTEXT),
+        ..sign_blob(&json, &keys)
+    };
+    Manifest::load_and_verify(
+        &json,
+        &sigs,
+        &keys.trust,
+        Utc::now(),
+        &current_launcher(),
+        0,
+    )
+    .expect("a backup-key signature verifies");
+
+    keys.trust.slh_dsa.clear();
+    let err = rejected(&json, &sigs, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureInvalid), "{err:?}");
+}
+
+#[test]
+fn malformed_second_signature_files_are_rejected() {
+    let keys = fresh_keys();
+    let json = serde_json::to_vec(&sample_manifest(Utc::now())).unwrap();
+    let good = sign_blob(&json, &keys);
+    let encoded = good.slh_dsa.lines().nth(1).unwrap().to_string();
+    let tag = slh_dsa::ALGORITHM;
+    for bad in [
+        encoded.clone(),                           // no algorithm line
+        format!("slh-dsa-sha2-128s\n{encoded}\n"), // another algorithm
+        format!("{tag}\n"),                        // no signature
+        format!("{tag}\nnot base64!\n"),
+        format!("{tag}\n{}\n", base64(&[0; 64])), // wrong length
+        format!("{tag}\n{encoded}\n{encoded}\n"), // trailing content
+        "<html>404</html>".to_string(),
+    ] {
+        let sigs = ManifestSignatures {
+            slh_dsa: bad.clone(),
+            ..good.clone()
+        };
+        let err = rejected(&json, &sigs, &keys.trust);
+        assert!(
+            matches!(err, Error::SlhDsaSignatureMalformed(_)),
+            "{:?}: {err:?}",
+            &bad[..bad.len().min(40)]
+        );
+    }
+
+    // CRLF line endings are tolerated: the file may pass through Windows tools.
+    let crlf = ManifestSignatures {
+        slh_dsa: good.slh_dsa.replace('\n', "\r\n"),
+        ..good
+    };
+    Manifest::load_and_verify(
+        &json,
+        &crlf,
+        &keys.trust,
+        Utc::now(),
+        &current_launcher(),
+        0,
+    )
+    .expect("CRLF is fine");
+}
+
+#[test]
+fn malformed_public_keys_are_rejected() {
+    for bad in ["", "not base64!", &base64(&[0; 32]), &base64(&[0; 65])] {
+        assert!(matches!(
+            SlhDsaPublicKey::from_base64(bad),
+            Err(Error::SlhDsaKeyMalformed)
+        ));
+    }
+}
+
+/// The published signature is made by OpenSSL (through Node, see
+/// `tools/manifest-slhdsa.mjs`), not by the library that checks it here. This
+/// fixture came from that tool with a throwaway key, so the two
+/// implementations must agree on the algorithm, the context and the format.
+#[test]
+fn verifies_a_signature_made_by_the_signing_tool() {
+    let mut keys = fresh_keys();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let json = read("signed-by-tool.json")
+        .replace("\r\n", "\n")
+        .into_bytes();
+    let sigs = ManifestSignatures {
+        minisig: minisign_blob(&json, &keys),
+        slh_dsa: read("signed-by-tool.json.slhdsa"),
+    };
+    let err = rejected(&json, &sigs, &keys.trust);
+    assert!(matches!(err, Error::SlhDsaSignatureInvalid), "{err:?}");
+
+    keys.trust.slh_dsa =
+        vec![SlhDsaPublicKey::from_base64(read("signed-by-tool.pub").trim()).unwrap()];
+    // Past both signatures, the fixture is deliberately not a manifest.
+    let err = rejected(&json, &sigs, &keys.trust);
+    assert!(matches!(err, Error::Json(_)), "{err:?}");
 }
 
 // ---------- freshness (expires_at) -----------------------------------
@@ -332,7 +530,7 @@ fn expired_manifest_is_rejected_even_when_signature_is_valid() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(matches!(err, Error::Expired { .. }), "got {err:?}");
 }
@@ -347,7 +545,7 @@ fn manifest_expiring_exactly_now_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(matches!(err, Error::Expired { .. }), "got {err:?}");
 }
@@ -363,9 +561,8 @@ fn future_dated_generated_at_is_accepted() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("future generated_at should be accepted");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("future generated_at should be accepted");
     assert_eq!(loaded.generated_at, manifest.generated_at);
 }
 
@@ -380,7 +577,7 @@ fn launcher_older_than_min_required_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(matches!(err, Error::LauncherTooOld { .. }), "got {err:?}");
 }
@@ -394,7 +591,7 @@ fn launcher_at_exactly_min_required_is_accepted() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .expect("launcher at exactly min should be accepted");
 }
 
@@ -407,7 +604,7 @@ fn launcher_newer_than_min_required_is_accepted() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .expect("newer launcher should be accepted");
 }
 
@@ -422,7 +619,7 @@ fn schema_version_zero_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(
         matches!(
@@ -445,7 +642,7 @@ fn schema_version_two_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(
         matches!(
@@ -470,7 +667,7 @@ fn unparseable_json_with_valid_signature_returns_json_error() {
     let json = b"not json at all".to_vec();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(matches!(err, Error::Json(_)), "got {err:?}");
 }
@@ -492,9 +689,8 @@ fn unknown_fields_are_ignored_for_forwards_compat() {
     let json = serde_json::to_vec(&value).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let loaded =
-        Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
-            .expect("unknown fields should be ignored");
+    let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
+        .expect("unknown fields should be ignored");
     // The known fields are preserved; the unknown one is dropped.
     assert_eq!(loaded.schema_version, manifest.schema_version);
     assert_eq!(loaded.channels.len(), manifest.channels.len());
@@ -510,7 +706,7 @@ fn missing_required_field_is_a_json_error() {
     let json = serde_json::to_vec(&value).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 0)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .unwrap_err();
     assert!(matches!(err, Error::Json(_)), "got {err:?}");
 }
@@ -529,7 +725,7 @@ fn sequence_below_floor_is_rejected() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    let err = Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 6)
+    let err = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 6)
         .unwrap_err();
     assert!(
         matches!(err, Error::SequenceTooOld { got: 5, minimum: 6 }),
@@ -548,7 +744,7 @@ fn sequence_equal_to_floor_is_accepted() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 5)
+    Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 5)
         .expect("equal sequence should be accepted");
 }
 
@@ -561,6 +757,6 @@ fn sequence_above_floor_is_accepted() {
     let json = serde_json::to_vec(&manifest).unwrap();
     let sig = sign_blob(&json, &keys);
 
-    Manifest::load_and_verify(&json, &sig, &keys.verify_pk, now, &current_launcher(), 6)
+    Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 6)
         .expect("newer sequence should be accepted");
 }

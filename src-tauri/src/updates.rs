@@ -37,8 +37,9 @@ use crate::trust_root;
 
 /// Where the signed manifest and its detached signature live.
 ///
-/// A fixed GitHub release tag on the launcher repo holds two assets:
-/// `manifest.json` and `manifest.json.minisig`. GitHub 302-redirects asset
+/// A fixed GitHub release tag on the launcher repo holds three assets:
+/// `manifest.json` and its two signatures, `manifest.json.minisig` (Ed25519)
+/// and `manifest.json.slhdsa` (post-quantum). GitHub 302-redirects asset
 /// downloads to its CDN; the net client (rustls + bundled webpki roots)
 /// follows that fine — proven by the 2026-05-29 fetch→verify spike, and again
 /// end-to-end against the production key on 2026-05-31. The host is untrusted
@@ -50,6 +51,8 @@ const MANIFEST_URL: &str =
     "https://github.com/jmortley/netcodeplus-launcher/releases/download/updates-latest/manifest.json";
 const MANIFEST_SIG_URL: &str =
     "https://github.com/jmortley/netcodeplus-launcher/releases/download/updates-latest/manifest.json.minisig";
+const MANIFEST_SLH_DSA_URL: &str =
+    "https://github.com/jmortley/netcodeplus-launcher/releases/download/updates-latest/manifest.json.slhdsa";
 
 /// Last `ETag` seen for the manifest, so the open-launcher poll can ask the
 /// cheap question. Process-lifetime only: a restart just re-primes it.
@@ -190,6 +193,60 @@ pub fn dismiss_announcement(app: tauri::AppHandle, id: String) -> Result<(), Str
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
+/// Fetch the live manifest with both signatures and verify it against the
+/// compiled-in trust root. No state is read or written here, so the whole
+/// network-and-verify path can be exercised on its own (see `live_channel`).
+async fn fetch_signed_manifest(
+    min_sequence: u64,
+) -> Result<
+    (
+        ncp_manifest::Manifest,
+        String,
+        ncp_manifest::ManifestSignatures,
+    ),
+    String,
+> {
+    // Fetch the manifest JSON and its detached signatures. All are small; the
+    // bounded fetch caps the body so a hostile host cannot stream us gigabytes.
+    // The URLs are untrusted — the signature is the gate.
+    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
+    let json = ncp_net::fetch_text(&client, MANIFEST_URL, ncp_net::DEFAULT_MAX_MANIFEST_BYTES)
+        .await
+        .map_err(|e| e.to_string())?;
+    let minisig = ncp_net::fetch_text(
+        &client,
+        MANIFEST_SIG_URL,
+        ncp_net::DEFAULT_MAX_MANIFEST_BYTES,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let slh_dsa = ncp_net::fetch_text(
+        &client,
+        MANIFEST_SLH_DSA_URL,
+        ncp_net::DEFAULT_MAX_MANIFEST_BYTES,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let signatures = ncp_manifest::ManifestSignatures { minisig, slh_dsa };
+
+    // Verify signature-first, then all invariants, against the trust root.
+    // `min_sequence` arms the replay/downgrade defense; the current launcher
+    // version arms the min-launcher gate.
+    let current_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|e| format!("launcher version is not valid semver: {e}"))?;
+    let manifest = ncp_manifest::Manifest::load_and_verify(
+        json.as_bytes(),
+        &signatures,
+        &trust_root::trust_root(),
+        chrono::Utc::now(),
+        &current_version,
+        min_sequence,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok((manifest, json, signatures))
+}
+
 /// Fetch the manifest + signature, verify against the trust root, and advance
 /// the persisted replay floor — the shared core of F1 and F2.
 ///
@@ -207,7 +264,7 @@ pub(crate) async fn fetch_verify(
         ncp_manifest::Manifest,
         ncp_host::LauncherState,
         String,
-        String,
+        ncp_manifest::ManifestSignatures,
     ),
     String,
 > {
@@ -219,35 +276,7 @@ pub(crate) async fn fetch_verify(
         .unwrap_or_default();
     let min_sequence = state.highest_manifest_sequence;
 
-    // Fetch the manifest JSON and its detached signature. Both are small; the
-    // bounded fetch caps the body so a hostile host cannot stream us gigabytes.
-    // The URLs are untrusted — the signature is the gate.
-    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
-    let json = ncp_net::fetch_text(&client, MANIFEST_URL, ncp_net::DEFAULT_MAX_MANIFEST_BYTES)
-        .await
-        .map_err(|e| e.to_string())?;
-    let sig = ncp_net::fetch_text(
-        &client,
-        MANIFEST_SIG_URL,
-        ncp_net::DEFAULT_MAX_MANIFEST_BYTES,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-
-    // Verify signature-first, then all invariants, against the trust root.
-    // `min_sequence` arms the replay/downgrade defense; the current launcher
-    // version arms the min-launcher gate.
-    let current_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))
-        .map_err(|e| format!("launcher version is not valid semver: {e}"))?;
-    let manifest = ncp_manifest::Manifest::load_and_verify(
-        json.as_bytes(),
-        &sig,
-        &trust_root::public_key(),
-        chrono::Utc::now(),
-        &current_version,
-        min_sequence,
-    )
-    .map_err(|e| e.to_string())?;
+    let (manifest, json, signatures) = fetch_signed_manifest(min_sequence).await?;
 
     // The manifest verified and passed every invariant. Advance the replay
     // floor and persist, so a later run rejects any lower-sequence replay.
@@ -257,10 +286,10 @@ pub(crate) async fn fetch_verify(
         ncp_host::state::write(&path, &state).map_err(|e| e.to_string())?;
     }
 
-    // Return the raw JSON + signature too: the elevated installer re-verifies
+    // Return the raw JSON + signatures too: the elevated installer re-verifies
     // them against the trust root itself (it must not trust a caller-supplied
     // hash). Callers that don't need them ignore the last two fields.
-    Ok((manifest, state, json, sig))
+    Ok((manifest, state, json, signatures))
 }
 
 /// Outcome of a manifest check, summarised for the UI.
@@ -1273,7 +1302,7 @@ pub async fn install_plugin(
 ) -> Result<Vec<PluginInstallOutcome>, String> {
     use ncp_planner::PluginAction;
 
-    let (manifest, mut state, manifest_json, manifest_sig) = fetch_verify(&app).await?;
+    let (manifest, mut state, manifest_json, signatures) = fetch_verify(&app).await?;
     let channel = manifest.channels.get(&state.channel);
     let Some(entry) = channel.and_then(|c| c.plugin.as_ref()).cloned() else {
         return Err("This channel does not offer a NetcodePlus plugin.".into());
@@ -1405,29 +1434,18 @@ pub async fn install_plugin(
     // Elevated pass: one UAC prompt installs the plugin into every protected
     // root at once. The elevated child re-verifies the ZIP's SHA-256 itself.
     if !needs_elevation.is_empty() {
-        // Stage the already-verified manifest + signature as files for the
+        // Stage the already-verified manifest + signatures as files for the
         // elevated child to re-verify against the trust root itself (it must not
         // trust a caller-supplied hash). Public data; removed right after.
-        let tmp = std::env::temp_dir();
-        let pid = std::process::id();
-        let manifest_path = tmp.join(format!("ncp-elev-{pid}.json"));
-        let sig_path = tmp.join(format!("ncp-elev-{pid}.json.minisig"));
-        let staged = std::fs::write(&manifest_path, manifest_json.as_bytes())
-            .and_then(|()| std::fs::write(&sig_path, manifest_sig.as_bytes()));
-        let elevate_result = match staged {
-            Ok(()) => elevate_install(
-                &zip_path,
-                &manifest_path,
-                &sig_path,
-                &state.channel,
-                &needs_elevation,
-            ),
+        let staged =
+            crate::elevated::StagedManifest::write("ncp-elev", &manifest_json, &signatures);
+        let elevate_result = match &staged {
+            Ok(staged) => elevate_install(&zip_path, staged, &state.channel, &needs_elevation),
             Err(e) => Err(AdminInstallFailure::NotRun(format!(
                 "could not stage the manifest for the administrator install: {e}"
             ))),
         };
-        let _ = std::fs::remove_file(&manifest_path);
-        let _ = std::fs::remove_file(&sig_path);
+        drop(staged);
         match elevate_result {
             Ok(()) => {
                 for root in &needs_elevation {
@@ -1695,7 +1713,7 @@ pub(crate) fn is_permission_denied(e: &ncp_host::PluginInstallError) -> bool {
 
 /// Run the elevated install helper for `roots` (one UAC prompt). Re-launches
 /// this exe with `--elevated-install`, passing the verified ZIP plus the signed
-/// manifest + detached signature (as file paths) and the channel. The elevated
+/// manifest + detached signatures (as file paths) and the channel. The elevated
 /// child re-verifies the manifest against the compiled-in trust root itself and
 /// takes the expected hash from the verified manifest, so it trusts none of
 /// these arguments for integrity — they only tell it *what* to verify. Returns
@@ -1705,8 +1723,7 @@ pub(crate) fn is_permission_denied(e: &ncp_host::PluginInstallError) -> bool {
 /// ready-made sentence.
 fn elevate_install(
     zip_path: &std::path::Path,
-    manifest_path: &std::path::Path,
-    sig_path: &std::path::Path,
+    staged: &crate::elevated::StagedManifest,
     channel: &str,
     roots: &[std::path::PathBuf],
 ) -> std::result::Result<(), AdminInstallFailure> {
@@ -1716,13 +1733,10 @@ fn elevate_install(
         "--elevated-install".to_string(),
         "--zip".to_string(),
         zip_path.to_string_lossy().into_owned(),
-        "--manifest".to_string(),
-        manifest_path.to_string_lossy().into_owned(),
-        "--sig".to_string(),
-        sig_path.to_string_lossy().into_owned(),
         "--channel".to_string(),
         channel.to_string(),
     ];
+    args.extend(staged.args());
     for root in roots {
         args.push("--root".to_string());
         args.push(root.to_string_lossy().into_owned());
@@ -2574,5 +2588,32 @@ mod announcement_tests {
             .onboarding
             .mark_seen(vec![announcement_seen_key("seen")]);
         assert_eq!(ids(&state, &all), vec!["live"]);
+    }
+}
+
+/// Checks against the real, published update channel. Ignored by default so CI
+/// never depends on it. Run before releasing a launcher and after publishing a
+/// manifest:
+///
+/// ```text
+/// cargo test -p netcodeplus-launcher --lib live_channel -- --ignored --nocapture
+/// ```
+#[cfg(test)]
+mod live_channel {
+    use super::fetch_signed_manifest;
+
+    #[test]
+    #[ignore = "needs the network and the published manifest"]
+    fn the_published_manifest_passes_both_signatures() {
+        let (manifest, ..) = tauri::async_runtime::block_on(fetch_signed_manifest(0)).unwrap();
+        println!(
+            "live manifest seq {} verified; expires {}",
+            manifest.sequence, manifest.expires_at
+        );
+
+        // The replay floor still applies on top of valid signatures.
+        let err =
+            tauri::async_runtime::block_on(fetch_signed_manifest(manifest.sequence + 1)).err();
+        assert!(err.is_some(), "an older sequence must be refused");
     }
 }

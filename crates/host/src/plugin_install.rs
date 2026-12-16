@@ -383,7 +383,7 @@ pub(crate) fn extract_into(zip_path: &Path, staging: &Path) -> Result<()> {
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
 
         if !is_safe_entry(&name) {
             return Err(PluginInstallError::UnsafeEntry(name));
@@ -448,7 +448,7 @@ pub fn plugin_matches_zip(zip_path: &Path, root: &Path) -> Result<bool> {
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
 
         // Directory entries carry no content to compare.
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
@@ -624,7 +624,7 @@ pub fn plugin_zip_content_hash(zip_path: &Path) -> Option<String> {
     let mut parts: Vec<(String, String)> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).ok()?;
-        let name = entry.name().to_string();
+        let name = entry.name().ok()?.to_string();
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
             continue;
         }

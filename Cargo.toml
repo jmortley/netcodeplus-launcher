@@ -18,7 +18,7 @@ members = [
 [workspace.package]
 version = "1.9.1"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/jmortley/netcodeplus-launcher"
 authors = ["NetcodePlus contributors"]
@@ -40,6 +40,12 @@ thiserror = "2"
 tracing = "0.1"
 hex = "0.4"
 minisign-verify = "0.2"
+
+# The manifest's second signature (SLH-DSA, FIPS 205). Pure Rust, no unsafe,
+# and it reuses the sha2 crate already in the tree. Not independently audited,
+# which is why it is only ever required *in addition to* minisign.
+fips205 = { version = "0.5", default-features = false, features = ["slh-dsa-sha2-256s"] }
+base64 = "0.22"
 
 # Atomic file replace for state-file writes (host crate).
 tempfile = "3"
@@ -74,7 +80,16 @@ winreg = "0.52"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_RestartManager"] }
 
 # Network + streaming hashing (net crate).
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+#
+# reqwest brings no crypto provider of its own: crates/net/src/tls.rs hands it
+# a rustls configuration on aws-lc-rs, because the `ring` provider that
+# reqwest's plain `rustls-tls` feature selects has no post-quantum key
+# exchange. `prefer-post-quantum` puts X25519MLKEM768 first. `prebuilt-nasm`
+# lets Windows builds work without an assembler installed.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "stream"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+webpki-roots = "1"
 sha2 = "0.10"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "fs", "io-util"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -85,5 +100,16 @@ url = "2"
 # though only [dev-dependencies] sections reference it.
 minisign = "0.9"
 
+# Dev-only: deterministic randomness for signing test fixtures.
+rand_core = { version = "0.6", features = ["getrandom"] }
+
 # Dev-only: HTTP server fixture for net crate tests.
 wiremock = "0.6"
+
+# SLH-DSA is thousands of SHA-2 calls per operation. Unoptimised, the tests that
+# sign a manifest would take minutes.
+[profile.dev.package.fips205]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

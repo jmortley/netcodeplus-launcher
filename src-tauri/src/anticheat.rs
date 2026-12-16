@@ -68,7 +68,7 @@ fn plugin_build_for(state: &ncp_host::LauncherState, root: &str) -> Option<u32> 
 /// Re-launch this exe as administrator to install UT4AC into a protected root
 /// (one UAC prompt), mirroring the plugin installer's `elevate_install`.
 ///
-/// The signed manifest and its detached signature are handed over as temp
+/// The signed manifest and its detached signatures are handed over as temp
 /// FILES, and the elevated child re-verifies them against the compiled-in trust
 /// root and takes the expected ZIP digest from that verified manifest. So none
 /// of these arguments are trusted for integrity — they only tell the child
@@ -76,34 +76,24 @@ fn plugin_build_for(state: &ncp_host::LauncherState, root: &str) -> Option<u32> 
 fn elevate_install_ut4ac(
     zip_path: &Path,
     manifest_json: &str,
-    manifest_sig: &str,
+    signatures: &ncp_manifest::ManifestSignatures,
     root: &Path,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate launcher exe: {e}"))?;
-    let dir = std::env::temp_dir();
-    let pid = std::process::id();
-    let mpath = dir.join(format!("ncp-ut4ac-manifest-{pid}.json"));
-    let spath = dir.join(format!("ncp-ut4ac-manifest-{pid}.json.minisig"));
-    std::fs::write(&mpath, manifest_json).map_err(|e| format!("cannot stage manifest: {e}"))?;
-    if let Err(e) = std::fs::write(&spath, manifest_sig) {
-        let _ = std::fs::remove_file(&mpath);
-        return Err(format!("cannot stage signature: {e}"));
-    }
+    let staged =
+        crate::elevated::StagedManifest::write("ncp-ut4ac-manifest", manifest_json, signatures)
+            .map_err(|e| format!("cannot stage manifest: {e}"))?;
 
-    let args = vec![
+    let mut args = vec![
         "--elevated-install-ut4ac".to_string(),
         "--zip".to_string(),
         zip_path.to_string_lossy().into_owned(),
-        "--manifest".to_string(),
-        mpath.to_string_lossy().into_owned(),
-        "--sig".to_string(),
-        spath.to_string_lossy().into_owned(),
         "--root".to_string(),
         root.to_string_lossy().into_owned(),
     ];
+    args.extend(staged.args());
     let outcome = ncp_host::run_elevated(&exe, &args);
-    let _ = std::fs::remove_file(&mpath);
-    let _ = std::fs::remove_file(&spath);
+    drop(staged);
 
     match outcome {
         Ok(0) => Ok(()),
@@ -212,7 +202,7 @@ pub async fn anticheat_install(
             blocking.join("\n")
         ));
     }
-    let (manifest, state, manifest_json, manifest_sig) = fetch_verify(&app).await?;
+    let (manifest, state, manifest_json, signatures) = fetch_verify(&app).await?;
     let Some(entry) = manifest.anticheat.get(AC_ID).cloned() else {
         return Err("UT4AC is not currently offered by the update manifest.".into());
     };
@@ -253,7 +243,7 @@ pub async fn anticheat_install(
     // deliberately NOT deleted until the elevated attempt is done with it.
     let install_result = match ncp_host::install_ut4ac_zip(&zip_path, Path::new(&root)) {
         Err(e) if crate::updates::is_permission_denied(&e) => {
-            elevate_install_ut4ac(&zip_path, &manifest_json, &manifest_sig, Path::new(&root))
+            elevate_install_ut4ac(&zip_path, &manifest_json, &signatures, Path::new(&root))
         }
         other => other.map_err(|e| e.to_string()),
     };

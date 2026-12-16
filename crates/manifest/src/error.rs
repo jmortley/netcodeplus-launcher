@@ -30,6 +30,20 @@ pub enum Error {
     #[error("signature does not verify against the configured public key")]
     SignatureInvalid,
 
+    /// The second (SLH-DSA) signature file is not in the expected format.
+    #[error("second (post-quantum) signature file is malformed: {0}")]
+    SlhDsaSignatureMalformed(String),
+
+    /// The second (SLH-DSA) signature does not verify against any trusted
+    /// key, or no key is trusted.
+    #[error("second (post-quantum) signature does not verify against a trusted key")]
+    SlhDsaSignatureInvalid,
+
+    /// A trusted SLH-DSA public key is not base64 of the right length. Only a
+    /// bad edit to the compiled-in trust root can cause this.
+    #[error("trusted post-quantum public key is malformed")]
+    SlhDsaKeyMalformed,
+
     /// The manifest bytes verified, but they could not be parsed as a
     /// JSON manifest matching the schema.
     #[error("manifest JSON parse error: {0}")]
