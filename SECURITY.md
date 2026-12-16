@@ -6,11 +6,18 @@ The NetcodePlus launcher uses an offline-signed manifest model so that
 update integrity does not depend on TLS, on GitHub's hosting, or on any
 CDN being uncompromised.
 
-- A single Ed25519 root **public** key is compiled into the launcher
-  binary at build time.
-- The release manifest is signed offline (minisign / Ed25519) using the
-  matching **private** key, which lives on a hardware key (e.g. YubiKey)
-  and is never present on a build server.
+- Two kinds of root **public** key are compiled into the launcher binary at
+  build time: one Ed25519 (minisign) key, and SLH-DSA-SHA2-256s (FIPS 205,
+  post-quantum) keys: an everyday key and an offline backup.
+- The release manifest must carry **both** signatures, the Ed25519 one and an
+  SLH-DSA one. The two rest on unrelated mathematics, so a break of elliptic
+  curves alone, by a quantum computer or otherwise, does not let anyone forge
+  an update.
+- The matching **private** keys are stored encrypted, are only unlocked by the
+  maintainer at signing time, and are never present on a build server.
+- Connections offer hybrid post-quantum key exchange (X25519MLKEM768) first,
+  so recorded logins stay private even if X25519 is broken later. Update
+  integrity never depends on TLS.
 - Every pak entry in the manifest carries a SHA-256 hash. The launcher
   refuses to install a pak whose downloaded bytes do not match.
 - The launcher's own update entry may carry a SHA-256 + size. When it
@@ -31,7 +38,8 @@ CDN being uncompromised.
 | Threat | Mitigation |
 |---|---|
 | GitHub account or organisation compromise | Manifest signing key is offline; an attacker who controls the host cannot forge a signed manifest. |
-| MITM on the manifest or pak download | Manifest signature verified against the compiled-in public key before parsing JSON. |
+| MITM on the manifest or pak download | Both manifest signatures verified against the compiled-in public keys before parsing JSON. |
+| Forged Ed25519 signature (broken curve or stolen key) | The second, SLH-DSA signature does not verify, so the manifest is refused. |
 | Replay of an old, signed manifest | `expires_at` is enforced before any install action. |
 | Pak bytes swapped at the host | SHA-256 of the downloaded file is compared against the value in the signed manifest, before atomic replace. |
 | Launcher exe swapped on self-update | When the manifest's launcher entry carries a SHA-256, the self-downloaded exe is verified against it before it is ever run. |
@@ -46,7 +54,7 @@ CDN being uncompromised.
   [SignPath Foundation](https://signpath.org/)). Self-update *is* now
   verified against the signed manifest (above), but the first install is
   not.
-- Compromise of the offline signing key.
+- Compromise of both signing keys together.
 - Vulnerabilities in Unreal Tournament 4 itself, or in third-party paks
   that the launcher merely keeps up to date.
 

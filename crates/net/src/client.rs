@@ -7,10 +7,10 @@ use crate::error::{NetError, Result};
 
 /// HTTP client used by [`crate::fetch_text`] and [`crate::download`].
 ///
-/// Internally a `reqwest::Client` configured with rustls-tls (so
-/// trust comes from a bundled webpki root list, not the OS trust
-/// store), a long-but-bounded timeout, and a launcher-identifying
-/// User-Agent. Cheap to clone — internally `Arc`'d.
+/// Internally a `reqwest::Client` on rustls (trust comes from a
+/// bundled webpki root list, not the OS trust store) that offers
+/// post-quantum key exchange first (see `tls.rs`), with a
+/// long-but-bounded timeout and a launcher-identifying User-Agent. Cheap to clone — internally `Arc`'d.
 #[derive(Debug, Clone)]
 pub struct Client {
     pub(crate) inner: reqwest::Client,
@@ -66,6 +66,7 @@ impl Client {
             .user_agent(config.user_agent)
             .timeout(config.request_timeout)
             .connect_timeout(config.connect_timeout)
+            .use_preconfigured_tls(crate::tls::client_config())
             .https_only(false) // dev/test fixtures use http; production manifest URL must be https
             .build()
             .map_err(NetError::Http)?;

@@ -93,7 +93,7 @@ pub fn extract_zip(
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
 
         if !is_safe_entry(&name) {
             return Err(ExtractError::UnsafeEntry(name));

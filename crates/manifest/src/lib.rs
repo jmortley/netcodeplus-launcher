@@ -11,10 +11,10 @@
 //! a strict signature-first order:
 //!
 //! 1. Decode the minisign `.minisig` blob.
-//! 2. Verify it against `public_key` over `json_bytes`. **No JSON
-//!    parsing happens until this step succeeds**, so a malformed
-//!    payload paired with a tampered signature never reaches
-//!    `serde_json`.
+//! 2. Verify both signatures over `json_bytes`: the minisign (Ed25519)
+//!    one and the SLH-DSA one (see [`slh_dsa`]). **No JSON parsing
+//!    happens until both succeed**, so a malformed payload paired with
+//!    a tampered signature never reaches `serde_json`.
 //! 3. Parse the JSON.
 //! 4. Enforce schema version, freshness (`expires_at > now`),
 //!    minimum-launcher, replay-protection (`sequence >= min_sequence`),
@@ -22,6 +22,7 @@
 
 mod error;
 mod schema;
+pub mod slh_dsa;
 
 use chrono::{DateTime, Utc};
 use minisign_verify::{PublicKey, Signature};
@@ -33,21 +34,45 @@ pub use crate::schema::{
     Announcement, AnticheatEntry, Channel, EditorPluginEntry, GameInstaller, HexError,
     LauncherEntry, Manifest, ManifestPak, PluginEntry, Sha256Digest, SUPPORTED_SCHEMA_VERSION,
 };
+pub use crate::slh_dsa::SlhDsaPublicKey;
+
+/// The public keys a manifest must be signed with.
+#[derive(Debug, Clone)]
+pub struct TrustRoot {
+    /// The minisign (Ed25519) key.
+    pub minisign: PublicKey,
+    /// The SLH-DSA keys. A valid signature from any **one** of them is
+    /// enough, so a backup key can take over if the primary is lost. An empty
+    /// list trusts nothing.
+    pub slh_dsa: Vec<SlhDsaPublicKey>,
+}
+
+/// The text of a manifest's two detached signature files. Both are required.
+#[derive(Debug, Clone)]
+pub struct ManifestSignatures {
+    /// `manifest.json.minisig`.
+    pub minisig: String,
+    /// `manifest.json.slhdsa`.
+    pub slh_dsa: String,
+}
 
 impl Manifest {
     /// Verify a signed manifest and return the parsed value.
     ///
-    /// `signature_text` is the full text of a minisign `.minisig`
-    /// file (including the `untrusted comment` and `trusted comment`
-    /// lines). Hashed-mode signatures are required; legacy signatures
-    /// are rejected.
+    /// Both `signatures` must verify against `trust_root`. The minisign
+    /// one is the full text of a `.minisig` file (including the
+    /// `untrusted comment` and `trusted comment` lines); hashed-mode
+    /// signatures are required and legacy ones are rejected.
     ///
     /// # Errors
     ///
     /// - [`Error::SignatureMalformed`] if `signature_text` is not a
     ///   parseable minisign `.minisig` blob.
     /// - [`Error::SignatureInvalid`] if the signature parses but does
-    ///   not verify against `public_key`.
+    ///   not verify against the minisign key.
+    /// - [`Error::SlhDsaSignatureMalformed`] /
+    ///   [`Error::SlhDsaSignatureInvalid`] for the same two failures of
+    ///   the second signature.
     /// - [`Error::Json`] if the bytes verified but are not a valid
     ///   manifest JSON document.
     /// - [`Error::SchemaVersionUnsupported`] for unrecognised
@@ -65,20 +90,25 @@ impl Manifest {
     /// run to accept any sequence.
     pub fn load_and_verify(
         json_bytes: &[u8],
-        signature_text: &str,
-        public_key: &PublicKey,
+        signatures: &ManifestSignatures,
+        trust_root: &TrustRoot,
         now: DateTime<Utc>,
         current_launcher_version: &Version,
         min_sequence: u64,
     ) -> Result<Self> {
-        // 1. Decode and verify the signature first. Any failure here
+        // 1. Decode and verify both signatures first. Any failure here
         //    short-circuits before serde_json sees a single byte.
-        let signature = Signature::decode(signature_text)
+        let signature = Signature::decode(&signatures.minisig)
             .map_err(|err| Error::SignatureMalformed(err.to_string()))?;
-        public_key
+        trust_root
+            .minisign
             .verify(json_bytes, &signature, false)
             .map_err(|_| Error::SignatureInvalid)?;
-        debug!(json_len = json_bytes.len(), "manifest signature verified");
+        slh_dsa::verify(json_bytes, &signatures.slh_dsa, &trust_root.slh_dsa)?;
+        debug!(
+            json_len = json_bytes.len(),
+            "both manifest signatures verified"
+        );
 
         // 2. Parse the (now-trusted) JSON.
         let manifest: Manifest = serde_json::from_slice(json_bytes)?;

@@ -198,7 +198,7 @@ pub fn zip_content_hash(zip_path: &Path) -> Option<String> {
     let mut parts: Vec<(String, String)> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).ok()?;
-        let name = entry.name().to_string();
+        let name = entry.name().ok()?.to_string();
         if entry.is_dir() || name.ends_with('/') || name.ends_with('\\') {
             continue;
         }

@@ -127,9 +127,91 @@ fn persisted_replay_floor() -> u64 {
         .unwrap_or(0)
 }
 
+/// The verified manifest and its signatures written to temp files, for an
+/// elevated worker to read and re-verify. Removed again when dropped, including
+/// after a partly failed write.
+pub(crate) struct StagedManifest {
+    manifest: std::path::PathBuf,
+    minisig: std::path::PathBuf,
+    slh_dsa: std::path::PathBuf,
+}
+
+impl StagedManifest {
+    /// Write the files as `<temp>/<prefix>-<pid>.json` plus the signatures.
+    pub(crate) fn write(
+        prefix: &str,
+        manifest_json: &str,
+        signatures: &ncp_manifest::ManifestSignatures,
+    ) -> std::io::Result<Self> {
+        let base = std::env::temp_dir().join(format!("{prefix}-{}.json", std::process::id()));
+        let beside = |ext: &str| std::path::PathBuf::from(format!("{}.{ext}", base.display()));
+        let staged = Self {
+            minisig: beside("minisig"),
+            slh_dsa: beside("slhdsa"),
+            manifest: base,
+        };
+        std::fs::write(&staged.manifest, manifest_json)?;
+        std::fs::write(&staged.minisig, &signatures.minisig)?;
+        std::fs::write(&staged.slh_dsa, &signatures.slh_dsa)?;
+        Ok(staged)
+    }
+
+    /// The worker arguments naming these files.
+    pub(crate) fn args(&self) -> Vec<String> {
+        [
+            ("--manifest", &self.manifest),
+            ("--sig", &self.minisig),
+            ("--pq-sig", &self.slh_dsa),
+        ]
+        .into_iter()
+        .flat_map(|(flag, path)| [flag.to_string(), path.to_string_lossy().into_owned()])
+        .collect()
+    }
+}
+
+impl Drop for StagedManifest {
+    fn drop(&mut self) {
+        for path in [&self.manifest, &self.minisig, &self.slh_dsa] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Worker side of [`StagedManifest`]: read the files and verify them from
+/// scratch against the compiled-in trust root, with the same replay floor the
+/// parent enforces (read independently from the persisted state), so a local
+/// caller can't feed the worker a manifest of its own or an older signed one.
+/// The error is the line to log.
+fn load_staged_manifest(
+    manifest_path: &str,
+    sig_path: &str,
+    pq_sig_path: &str,
+) -> Result<ncp_manifest::Manifest, String> {
+    let json = std::fs::read(manifest_path)
+        .map_err(|e| format!("cannot read manifest {manifest_path}: {e}"))?;
+    let read_signature = |path: &str| {
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read signature {path}: {e}"))
+    };
+    let signatures = ncp_manifest::ManifestSignatures {
+        minisig: read_signature(sig_path)?,
+        slh_dsa: read_signature(pq_sig_path)?,
+    };
+    let current_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|e| format!("launcher version is not valid semver: {e}"))?;
+    ncp_manifest::Manifest::load_and_verify(
+        &json,
+        &signatures,
+        &crate::trust_root::trust_root(),
+        chrono::Utc::now(),
+        &current_version,
+        persisted_replay_floor(),
+    )
+    .map_err(|e| format!("manifest verification FAILED: {e}"))
+}
+
 /// Run the elevated install worker.
 ///
-/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--channel
+/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--pq-sig <path>`, `--channel
 /// <name>`, and one or more `--root <install-root>`. Returns a process exit
 /// code: `0` = every requested root installed; otherwise the number of roots
 /// that failed or were rejected (capped at 125). The unelevated parent records
@@ -140,6 +222,7 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
     let mut zip: Option<String> = None;
     let mut manifest_path: Option<String> = None;
     let mut sig_path: Option<String> = None;
+    let mut pq_sig_path: Option<String> = None;
     let mut channel: Option<String> = None;
     let mut roots: Vec<String> = Vec::new();
     let mut i = 0;
@@ -155,6 +238,10 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
             }
             "--sig" => {
                 sig_path = args.get(i + 1).cloned();
+                i += 2;
+            }
+            "--pq-sig" => {
+                pq_sig_path = args.get(i + 1).cloned();
                 i += 2;
             }
             "--channel" => {
@@ -174,10 +261,10 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
     let log_path = install_log_path();
     let mut log = String::new();
 
-    let (Some(zip), Some(manifest_path), Some(sig_path), Some(channel)) =
-        (zip, manifest_path, sig_path, channel)
+    let (Some(zip), Some(manifest_path), Some(sig_path), Some(pq_sig_path), Some(channel)) =
+        (zip, manifest_path, sig_path, pq_sig_path, channel)
     else {
-        log.push_str("elevated-install: missing --zip/--manifest/--sig/--channel\n");
+        log.push_str("elevated-install: missing --zip/--manifest/--sig/--pq-sig/--channel\n");
         return finish(&log_path, &log, 125);
     };
     if roots.is_empty() {
@@ -191,41 +278,13 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
     // (1) Re-verify the manifest + signature against the compiled-in trust root,
     // then take the expected plugin hash from the VERIFIED manifest — not from
     // any caller argument. Read both as files: no networking in this worker.
-    let json = match std::fs::read(&manifest_path) {
-        Ok(b) => b,
-        Err(e) => {
-            log.push_str(&format!("cannot read manifest {manifest_path}: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let sig = match std::fs::read_to_string(&sig_path) {
-        Ok(s) => s,
-        Err(e) => {
-            log.push_str(&format!("cannot read signature {sig_path}: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let current_version = match semver::Version::parse(env!("CARGO_PKG_VERSION")) {
-        Ok(v) => v,
-        Err(e) => {
-            log.push_str(&format!("launcher version is not valid semver: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let manifest = match ncp_manifest::Manifest::load_and_verify(
-        &json,
-        &sig,
-        &crate::trust_root::public_key(),
-        chrono::Utc::now(),
-        &current_version,
-        // Enforce the SAME replay floor the parent does (read independently from
-        // the persisted state), so a local caller can't downgrade the plugin to
-        // an older signed-but-superseded build by invoking this worker directly.
-        persisted_replay_floor(),
-    ) {
+    let manifest = match load_staged_manifest(&manifest_path, &sig_path, &pq_sig_path) {
         Ok(m) => m,
         Err(e) => {
-            log.push_str(&format!("manifest verification FAILED: {e}\n"));
+            log.push_str(&format!(
+                "{e}
+"
+            ));
             return finish(&log_path, &log, 125);
         }
     };
@@ -272,7 +331,7 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
 /// stays in the unelevated parent — the roaming dir is user-writable, and
 /// keeping the elevated surface to the one write that needs it is the point.
 ///
-/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--root <path>`,
+/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--pq-sig <path>`, `--root <path>`,
 /// `--rate <44100|48000>`. Same trust boundary as the plugin worker: the
 /// manifest + signature are re-verified against the compiled-in trust root
 /// (with the persisted replay floor), the expected ZIP hash comes from the
@@ -285,7 +344,7 @@ pub fn run_elevated_install(args: &[String]) -> i32 {
 /// `ERROR_ACCESS_DENIED`, and the UT4AC path shipped without inheriting it
 /// (fixed in 1.7.6).
 ///
-/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--root <path>`.
+/// Args: `--zip <path>`, `--manifest <path>`, `--sig <path>`, `--pq-sig <path>`, `--root <path>`.
 ///
 /// Identical trust boundary to the plugin and OpenAL workers, and for the same
 /// reason: the manifest + detached signature are re-verified here against the
@@ -299,6 +358,7 @@ pub fn run_elevated_install_ut4ac(args: &[String]) -> i32 {
     let mut zip: Option<String> = None;
     let mut manifest_path: Option<String> = None;
     let mut sig_path: Option<String> = None;
+    let mut pq_sig_path: Option<String> = None;
     let mut root: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -315,6 +375,10 @@ pub fn run_elevated_install_ut4ac(args: &[String]) -> i32 {
                 sig_path = args.get(i + 1).cloned();
                 i += 2;
             }
+            "--pq-sig" => {
+                pq_sig_path = args.get(i + 1).cloned();
+                i += 2;
+            }
             "--root" => {
                 root = args.get(i + 1).cloned();
                 i += 2;
@@ -326,11 +390,11 @@ pub fn run_elevated_install_ut4ac(args: &[String]) -> i32 {
     let log_path = std::env::temp_dir().join("ncp-elevated-ut4ac.log");
     let mut log = String::new();
 
-    let (Some(zip), Some(manifest_path), Some(sig_path), Some(root)) =
-        (zip, manifest_path, sig_path, root)
+    let (Some(zip), Some(manifest_path), Some(sig_path), Some(pq_sig_path), Some(root)) =
+        (zip, manifest_path, sig_path, pq_sig_path, root)
     else {
         log.push_str(
-            "elevated-ut4ac: missing --zip/--manifest/--sig/--root
+            "elevated-ut4ac: missing --zip/--manifest/--sig/--pq-sig/--root
 ",
         );
         return finish(&log_path, &log, 125);
@@ -340,48 +404,11 @@ pub fn run_elevated_install_ut4ac(args: &[String]) -> i32 {
 "
     ));
 
-    let json = match std::fs::read(&manifest_path) {
-        Ok(b) => b,
-        Err(e) => {
-            log.push_str(&format!(
-                "cannot read manifest {manifest_path}: {e}
-"
-            ));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let sig = match std::fs::read_to_string(&sig_path) {
-        Ok(s) => s,
-        Err(e) => {
-            log.push_str(&format!(
-                "cannot read signature {sig_path}: {e}
-"
-            ));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let current_version = match semver::Version::parse(env!("CARGO_PKG_VERSION")) {
-        Ok(v) => v,
-        Err(e) => {
-            log.push_str(&format!(
-                "launcher version is not valid semver: {e}
-"
-            ));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let manifest = match ncp_manifest::Manifest::load_and_verify(
-        &json,
-        &sig,
-        &crate::trust_root::public_key(),
-        chrono::Utc::now(),
-        &current_version,
-        persisted_replay_floor(),
-    ) {
+    let manifest = match load_staged_manifest(&manifest_path, &sig_path, &pq_sig_path) {
         Ok(m) => m,
         Err(e) => {
             log.push_str(&format!(
-                "manifest verification FAILED: {e}
+                "{e}
 "
             ));
             return finish(&log_path, &log, 125);
@@ -435,6 +462,7 @@ pub fn run_elevated_install_openal(args: &[String]) -> i32 {
     let mut zip: Option<String> = None;
     let mut manifest_path: Option<String> = None;
     let mut sig_path: Option<String> = None;
+    let mut pq_sig_path: Option<String> = None;
     let mut root: Option<String> = None;
     let mut rate: Option<u32> = None;
     let mut i = 0;
@@ -452,6 +480,10 @@ pub fn run_elevated_install_openal(args: &[String]) -> i32 {
                 sig_path = args.get(i + 1).cloned();
                 i += 2;
             }
+            "--pq-sig" => {
+                pq_sig_path = args.get(i + 1).cloned();
+                i += 2;
+            }
             "--root" => {
                 root = args.get(i + 1).cloned();
                 i += 2;
@@ -467,10 +499,12 @@ pub fn run_elevated_install_openal(args: &[String]) -> i32 {
     let log_path = std::env::temp_dir().join("ncp-elevated-openal.log");
     let mut log = String::new();
 
-    let (Some(zip), Some(manifest_path), Some(sig_path), Some(root), Some(rate)) =
-        (zip, manifest_path, sig_path, root, rate)
+    let (Some(zip), Some(manifest_path), Some(sig_path), Some(pq_sig_path), Some(root), Some(rate)) =
+        (zip, manifest_path, sig_path, pq_sig_path, root, rate)
     else {
-        log.push_str("elevated-install-openal: missing --zip/--manifest/--sig/--root/--rate\n");
+        log.push_str(
+            "elevated-install-openal: missing --zip/--manifest/--sig/--pq-sig/--root/--rate\n",
+        );
         return finish(&log_path, &log, 125);
     };
     log.push_str(&format!(
@@ -479,38 +513,13 @@ pub fn run_elevated_install_openal(args: &[String]) -> i32 {
 
     // (1) Re-verify the manifest + signature against the compiled-in trust
     // root; the expected hash comes from the VERIFIED manifest's openal entry.
-    let json = match std::fs::read(&manifest_path) {
-        Ok(b) => b,
-        Err(e) => {
-            log.push_str(&format!("cannot read manifest {manifest_path}: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let sig = match std::fs::read_to_string(&sig_path) {
-        Ok(s) => s,
-        Err(e) => {
-            log.push_str(&format!("cannot read signature {sig_path}: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let current_version = match semver::Version::parse(env!("CARGO_PKG_VERSION")) {
-        Ok(v) => v,
-        Err(e) => {
-            log.push_str(&format!("launcher version is not valid semver: {e}\n"));
-            return finish(&log_path, &log, 125);
-        }
-    };
-    let manifest = match ncp_manifest::Manifest::load_and_verify(
-        &json,
-        &sig,
-        &crate::trust_root::public_key(),
-        chrono::Utc::now(),
-        &current_version,
-        persisted_replay_floor(),
-    ) {
+    let manifest = match load_staged_manifest(&manifest_path, &sig_path, &pq_sig_path) {
         Ok(m) => m,
         Err(e) => {
-            log.push_str(&format!("manifest verification FAILED: {e}\n"));
+            log.push_str(&format!(
+                "{e}
+"
+            ));
             return finish(&log_path, &log, 125);
         }
     };
@@ -595,8 +604,8 @@ mod log_tests {
         .is_empty());
         // A setup line that is not a progress line is a reason too.
         assert_eq!(
-            failure_lines("elevated-install: missing --zip/--manifest/--sig/--channel\n"),
-            vec!["elevated-install: missing --zip/--manifest/--sig/--channel"]
+            failure_lines("elevated-install: missing --zip/--manifest/--sig/--pq-sig/--channel\n"),
+            vec!["elevated-install: missing --zip/--manifest/--sig/--pq-sig/--channel"]
         );
     }
 
@@ -621,5 +630,55 @@ mod log_tests {
         assert_eq!(fresh_failure_lines(&path, before), None);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(fresh_failure_lines(&path, before), None);
+    }
+}
+
+#[cfg(test)]
+mod staged_manifest_tests {
+    use super::{load_staged_manifest, StagedManifest};
+
+    fn signatures() -> ncp_manifest::ManifestSignatures {
+        ncp_manifest::ManifestSignatures {
+            minisig: "ed25519 text".into(),
+            slh_dsa: "slh-dsa text".into(),
+        }
+    }
+
+    fn value<'a>(args: &'a [String], flag: &str) -> &'a str {
+        let i = args.iter().position(|a| a == flag).expect(flag);
+        &args[i + 1]
+    }
+
+    #[test]
+    fn hands_over_all_three_files_and_cleans_them_up() {
+        let staged = StagedManifest::write("ncp-test-staged", "{}", &signatures()).unwrap();
+        let args = staged.args();
+        for (flag, content) in [
+            ("--manifest", "{}"),
+            ("--sig", "ed25519 text"),
+            ("--pq-sig", "slh-dsa text"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(value(&args, flag)).unwrap(),
+                content
+            );
+        }
+        drop(staged);
+        for flag in ["--manifest", "--sig", "--pq-sig"] {
+            assert!(!std::path::Path::new(value(&args, flag)).exists(), "{flag}");
+        }
+    }
+
+    /// The worker must refuse when the second signature is absent, rather than
+    /// fall back to the first alone.
+    #[test]
+    fn worker_refuses_without_the_second_signature_file() {
+        let staged = StagedManifest::write("ncp-test-missing", "{}", &signatures()).unwrap();
+        let args = staged.args();
+        let pq = value(&args, "--pq-sig");
+        std::fs::remove_file(pq).unwrap();
+        let err = load_staged_manifest(value(&args, "--manifest"), value(&args, "--sig"), pq)
+            .unwrap_err();
+        assert!(err.contains("cannot read signature"), "{err}");
     }
 }

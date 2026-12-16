@@ -154,7 +154,11 @@ fn read_config_zip(
     // not just for the config half that would otherwise discover it late.
     let mut has_alsoft = false;
     for i in 0..inner.len() {
-        if inner.by_index(i)?.name().eq_ignore_ascii_case("alsoft.ini") {
+        if inner
+            .by_index(i)?
+            .name()?
+            .eq_ignore_ascii_case("alsoft.ini")
+        {
             has_alsoft = true;
             break;
         }
@@ -192,7 +196,7 @@ pub fn install_openal_binaries(zip_path: &Path, root: &Path, sample_rate: u32) -
     let mut binaries_files = 0usize;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         let Some(rest) = name.strip_prefix("Win64/") else {
             continue;
         };
@@ -255,7 +259,7 @@ pub fn openal_binaries_file_count(zip_path: &Path) -> Result<usize> {
     let mut count = 0usize;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
-        let name = entry.name();
+        let name = entry.name()?;
         if let Some(rest) = name.strip_prefix("Win64/") {
             if !rest.is_empty() && !entry.is_dir() && !rest.ends_with('/') {
                 count += 1;
@@ -298,7 +302,7 @@ pub fn install_openal_config(
     let mut hrtf_files = 0usize;
     for i in 0..inner.len() {
         let mut entry = inner.by_index(i)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         if !is_safe_entry(&name) {
             return Err(OpenalInstallError::UnsafeEntry(name));
         }

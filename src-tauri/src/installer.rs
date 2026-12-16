@@ -811,7 +811,7 @@ pub async fn install_openal(
         // ~/.config — supporting that needs the in-prefix resolver first.
         return Err("UT4-OpenAL install isn't supported on Linux yet — install it into the Wine prefix by hand for now".into());
     }
-    let (manifest, _state, manifest_json, manifest_sig) = fetch_verify(&app).await?;
+    let (manifest, _state, manifest_json, signatures) = fetch_verify(&app).await?;
     let entry = manifest
         .openal
         .ok_or("the update manifest has no UT4-OpenAL entry")?;
@@ -894,7 +894,7 @@ pub async fn install_openal(
             match elevated_openal_binaries(
                 &zip_path,
                 &manifest_json,
-                &manifest_sig,
+                &signatures,
                 &root_pb,
                 sample_rate,
             )
@@ -949,43 +949,33 @@ fn openal_permission_denied(e: &ncp_host::OpenalInstallError) -> bool {
 async fn elevated_openal_binaries(
     zip_path: &Path,
     manifest_json: &str,
-    manifest_sig: &str,
+    signatures: &ncp_manifest::ManifestSignatures,
     root: &Path,
     sample_rate: u32,
 ) -> Result<(), String> {
-    let tmp = std::env::temp_dir();
-    let pid = std::process::id();
-    let manifest_path = tmp.join(format!("ncp-elev-oal-{pid}.json"));
-    let sig_path = tmp.join(format!("ncp-elev-oal-{pid}.json.minisig"));
-    // Route the staging writes through a match so BOTH temp files are cleaned
-    // up unconditionally, even if only the first write landed.
-    let staged = std::fs::write(&manifest_path, manifest_json.as_bytes())
-        .and_then(|()| std::fs::write(&sig_path, manifest_sig.as_bytes()));
-    let result = match staged {
-        Ok(()) => {
+    // Removes its temp files when dropped, on every path out of here.
+    let staged = crate::elevated::StagedManifest::write("ncp-elev-oal", manifest_json, signatures);
+    let result = match &staged {
+        Ok(staged) => {
             let exe =
                 std::env::current_exe().map_err(|e| format!("cannot locate launcher exe: {e}"));
             let zip = zip_path.to_path_buf();
-            let manifest_p = manifest_path.clone();
-            let sig_p = sig_path.clone();
+            let manifest_args = staged.args();
             let root_s = root.to_path_buf();
             // run_elevated blocks on the modal UAC prompt (INFINITE wait) plus
             // the child's hash+extract — keep it off the async executor.
             tauri::async_runtime::spawn_blocking(move || {
                 let exe = exe?;
-                let args = vec![
+                let mut args = vec![
                     "--elevated-install-openal".to_string(),
                     "--zip".to_string(),
                     zip.to_string_lossy().into_owned(),
-                    "--manifest".to_string(),
-                    manifest_p.to_string_lossy().into_owned(),
-                    "--sig".to_string(),
-                    sig_p.to_string_lossy().into_owned(),
                     "--root".to_string(),
                     root_s.to_string_lossy().into_owned(),
                     "--rate".to_string(),
                     sample_rate.to_string(),
                 ];
+                args.extend(manifest_args);
                 match ncp_host::run_elevated(&exe, &args) {
                     Ok(0) => Ok(()),
                     // Exit 1 = the overlay write itself failed (e.g. the game
@@ -1019,8 +1009,7 @@ async fn elevated_openal_binaries(
             "could not stage the manifest for the administrator install: {e}"
         )),
     };
-    let _ = std::fs::remove_file(&manifest_path);
-    let _ = std::fs::remove_file(&sig_path);
+    drop(staged);
     result
 }
 

@@ -41,3 +41,6 @@ Thumbs.db
 # The desktop set that bundle.icon actually names IS tracked.
 src-tauri/icons/android/
 src-tauri/icons/ios/
+
+# Signing keys never belong in this (public) repo.
+*.key

@@ -20,6 +20,9 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 hex = { workspace = true }
 minisign-verify = { workspace = true }
+fips205 = { workspace = true }
+base64 = { workspace = true }
 
 [dev-dependencies]
 minisign = { workspace = true }
+rand_core = { workspace = true }
