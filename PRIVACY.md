@@ -3,7 +3,8 @@
 The UT4 Community Launcher collects **no analytics and no telemetry**, has no
 ads or trackers, and never phones home in the background. It only talks to the
 network when a feature you used needs it (sign in, browse servers, view stats,
-join a PUG, check for updates). This document spells out exactly what is stored
+join a PUG, check for updates). Update checks happen when you open the launcher
+and, in builds with the UT99 tab, when you open that tab. This document spells out exactly what is stored
 on your machine and what is sent where — the launcher is source-available, so
 you can verify every claim here against the code.
 
@@ -22,30 +23,87 @@ you can verify every claim here against the code.
   of `state.json` and out of any OneDrive-synced folder. Your **password is
   never stored** — it is used once to sign in and then discarded; each launch
   mints a short-lived, single-use exchange code for the game.
+- **`ut99-state.json`** (only in builds with the UT99 tab) — a plain-text JSON
+  file next to `state.json`. It holds what the UT99 tab remembers: the UT99
+  install folder, the testing and 32-bit choices, the installed build, the
+  checksum of the PG settings written at the first install, the UT99 update
+  bookkeeping (manifest sequence floor), the mouse DPI you typed, whether
+  the game starts at high priority, how many settings backups to keep, which
+  settings backup the Undo line at the top of the tab is for, and which
+  notes there you dismissed. It is **local only**.
+- **Settings from another UT99** (only in builds with the UT99 tab) — when
+  you pick another UT99 folder, the launcher reads its settings files on this
+  computer only and uploads nothing. That folder is only read. Your renderer
+  file is recognised by its checksum, worked out on this computer, and the
+  packs your settings need are copied from that folder. The only download is
+  PG's public settings list.
+- **Settings backups** (only in builds with the UT99 tab) — before the
+  launcher changes your UT99 settings or swaps the game folder, and when you
+  click Back up now, it copies your three UT99 settings files into your UT99
+  install folder (`backups/<date>`), beside the game. They stay on this
+  computer and are uploaded nowhere. They hold everything those files hold,
+  saved passwords included. The launcher keeps as many as you set (20 unless
+  you change it) and deletes older ones only when it makes a new one. Some
+  changes make no backup: changing one setting in the tab, and work that
+  touches only PG's own files or the game itself, not your three settings
+  files. When you choose an action's "without a backup" button, no backup is
+  made and none is deleted. Backups are never uploaded and never put in an
+  export.
+- **`ut99-pg-keys.json`** (only in builds with the UT99 tab) — a plain-text
+  JSON file next to `state.json`. For the last few UT99 builds the launcher
+  checked, it lists the names of the settings in PG's settings list, so it
+  can tell which settings a build added when you switch builds. It holds
+  setting names only: no values, nothing of yours. It is **local only** and
+  never uploaded.
+- **Export settings and Import from export (.zip)** (only in builds with the
+  UT99 tab) — Export settings writes one .zip file to the place you choose
+  in the save dialog, on this computer, and uploads nothing. It holds your
+  UT99 settings files without saved passwords, the server admin name and
+  e-mail, and lines whose value may carry a password (such as a key bind
+  that logs in as admin), plus the crosshair and hit sound files they use.
+  Other lines, such as comments and chat binds, are in it as they are: look
+  through it before you pass it on. Import from export (.zip) unpacks a
+  temporary copy of the file into the launcher's cache folder
+  (`ut99-import-unpacked`), never into the game folder, and removes it when
+  the list is closed, replaced by another one, or imported; one left behind
+  is removed at the next start. The .zip itself is only read.
+- **`ut99.log`** (only in builds with the UT99 tab) — a plain-text log next to
+  `state.json`, with one older file `ut99.old.log`. It records what the UT99
+  tab did and what failed: file names inside your UT99 install, download
+  addresses, error texts, and the settings the tab changed. For a settings
+  import it records counts, file names and the folders, never the values.
+  It is **local only**: the launcher never uploads it. You send it yourself,
+  if you want, when you report a problem. Values of passwords and tokens are
+  masked.
 
 To clear local data: **Sign out** in the launcher (deletes the refresh token and
 cached account info), **unlink** your ut4stats profile / clear your PUG token in
-the UI, and/or delete `state.json`.
+the UI, and/or delete `state.json` (and `ut99-state.json`).
 
 ## What the launcher connects to, and why
 
 | Destination | When | What is sent |
 |---|---|---|
 | **GitHub releases** (`github.com`) | On startup, to check for updates | Nothing about you — a plain `GET` of public, signed files (the update manifest + the NetcodePlus plugin download). |
+| **PG's UT99 files** (`launcher.ut.banko.gg`) | Only in builds with the UT99 tab, and only for something you did in it. The signed UT99 manifest and its two signatures are fetched first each time. When you open the tab or click Check for updates: the manifest, PG's list of maps and files (to check yours), and PG's settings list for your build (to check your settings). When you click Install, Update or Clean reinstall: also the file list of the build being made (every file is checked against it before the game is changed), and PG's maps and files that are missing or differ. When you click Verify: the manifest and the file list of your build. When you click Repair: the same, and what it puts back (PG's maps and files, the Visual C++ runtime files next to the game). When you click Install runtime: the manifest. When you open Help: the help text. When you pick a folder or an export file to import settings from, or click Export settings: PG's settings list, unless the tab already has it. When you click a button under Restore PG settings: PG's settings for that file. Play, Aim trainer, Use PG's value, a renderer change, an import, Undo the import, and closing the game contact nothing: they use what the tab already has. Never on a timer, and never if you do not open the tab | Nothing about you — plain `GET`s of public files. Each file is checked against the signed manifest before use. |
+| **UT99 game downloads** (`files.oldunreal.net`, `files2.oldunreal.net`, `files3.oldunreal.net`, `archive.org`, `github.com`) | Only when you click Install, Update, Clean reinstall or Repair in the UT99 tab, and only for a file not already kept in the install's `downloads` folder | Nothing about you — plain `GET`s of the game's CD image and OldUnreal's patch. The CD image must match a digest built into the launcher; the patch must match the signed UT99 manifest. |
+| **Microsoft** (`download.visualstudio.microsoft.com`) | Only when you click Install runtime; during Install, Update or Clean reinstall when the 64-bit game needs the Visual C++ runtime and your PC does not have it; or during a Repair that has to make the game's files again while your PC lacks it, and only after you agree to it in Repair | Nothing about you — a plain `GET` of Microsoft's installer, which must match a digest built into the launcher. |
 | **UT4 master server** (`master-ut4.timiimit.com`) | When you sign in, launch, or open the Servers tab | Your username + password **once** at sign-in (over TLS), then only a rotating refresh token; the server browser list is fetched anonymously (no login). |
 | **ut4stats.com** | When you view your stats (if linked) or on startup for News | Your public ut4stats player id when fetching your own stats; nothing identifying for News. |
 | **PUG bot** (`ut4stats.com`, launcher API) | Only if you've set a PUG launcher token — to join/leave/spectate and poll queue status (every few seconds while the token is set) | Your PUG launcher token (in a header, over HTTPS); the bot resolves your identity from it. |
-| **Your browser** | When you click a Discord / "Get UT4" / release / source link | The launcher just opens the URL in your default browser (HTTPS only); it sends nothing itself. |
+| **Your browser** | When you click a Discord / "Get UT4" / release / source link, or a link in the UT99 help | The launcher just opens the URL in your default browser (HTTPS only); it sends nothing itself. |
 
-That's the complete list. There is no other outbound connection.
+That's the complete list. There is no other outbound connection. One caveat for
+UT99: its signed manifest names the addresses of its downloads. Today those are
+the hosts above; a later signed manifest can name another HTTPS host.
 
 ## What it does not do
 
 - No analytics, usage metrics, crash reporting, or telemetry.
 - No advertising or third-party trackers.
-- No background daemon, tray agent, or timer that contacts a server when you
-  aren't actively using a feature (the only recurring call is PUG queue polling,
-  and only while you have a PUG token set).
+- No background daemon or tray agent, and nothing runs while the launcher is
+  closed. While it is open the only recurring call is PUG queue polling (only
+  while you have a PUG token set).
 - No selling, sharing, or aggregating of your data — there is no server that
   receives any of it beyond the community services listed above.
 

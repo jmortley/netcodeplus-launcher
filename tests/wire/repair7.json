@@ -1,0 +1,29 @@
+{
+  "list_changed": {
+    "after_backup": {
+      "taken": { "backup": "20261221-100000", "pruned": ["20261219-090000", "20261219-090001"] },
+      "moved": false,
+      "error": {
+        "message": "PG's list of maps and files changed since Verify, so the game build wasn't switched. Click Verify again.",
+        "cancelled": false,
+        "switched": false,
+        "notes": [
+          "A settings backup was made first; it is in Profiles & backups.",
+          "To keep the number of backups you chose, the launcher deleted 2 old backups."
+        ]
+      }
+    },
+    "after_recordings_moved": {
+      "taken": null,
+      "moved": true,
+      "error": {
+        "message": "PG's list of maps and files changed since Verify, so the game build wasn't switched. Click Verify again.",
+        "cancelled": false,
+        "switched": false,
+        "notes": [
+          "The previous build's demos and screenshots are in the game now. Click Open folder to find them."
+        ]
+      }
+    }
+  }
+}

@@ -11,6 +11,11 @@ description = "Signed manifest schema and verification for the NetcodePlus launc
 [lints]
 workspace = true
 
+[features]
+# The UT99 tab's manifest (`ut99`). Off by default; turned on by the
+# launcher's `ut99` feature.
+ut99 = []
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,3 +31,7 @@ base64 = { workspace = true }
 [dev-dependencies]
 minisign = { workspace = true }
 rand_core = { workspace = true }
+
+[[test]]
+name = "ut99_load_and_verify"
+required-features = ["ut99"]

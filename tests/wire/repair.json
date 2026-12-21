@@ -1,0 +1,16 @@
+{
+  "asked_again": [
+    {
+      "name": "the renewed question after a backup and a deleted old one",
+      "value": { "backup_taken": "20261221-101500", "pruned": ["20261219-090000"] }
+    },
+    {
+      "name": "the renewed question after a backup that deleted none",
+      "value": { "backup_taken": "20261221-101500" }
+    },
+    {
+      "name": "the first question, nothing taken yet",
+      "value": {}
+    }
+  ]
+}

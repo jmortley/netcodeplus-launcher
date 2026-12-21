@@ -1,0 +1,433 @@
+{
+  "note": "Two imports from the same folder in the same minute: A, then B. `list_a` is the list as read after A, `list_b` after B. What the tab sends for the note's Undo and a Restore in the list (with the files its question named as deleted), the backend's answers when the step no longer names the Undo's backup or the files a restore would delete changed, and what a restore that deleted a file answers.",
+  "list_a": {
+    "backups": [
+      {
+        "id": "20261220-101505",
+        "at": "2026-12-20T09:15:05Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "import",
+          "source": "C:\\UnrealTournament"
+        },
+        "build": {
+          "tag": "v469f-rc7",
+          "arch": "windows-amd64"
+        },
+        "same_build": true,
+        "keys_recorded": true,
+        "files": [
+          "UnrealTournament.ini",
+          "User.ini",
+          "InstaGibPlus.ini"
+        ],
+        "removes": [],
+        "pg_values": null
+      }
+    ],
+    "step": "20261220-101505"
+  },
+  "list_b": {
+    "backups": [
+      {
+        "id": "20261220-101540",
+        "at": "2026-12-20T09:15:40Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "import",
+          "source": "C:\\UnrealTournament"
+        },
+        "build": {
+          "tag": "v469f-rc7",
+          "arch": "windows-amd64"
+        },
+        "same_build": true,
+        "keys_recorded": true,
+        "files": [
+          "UnrealTournament.ini",
+          "User.ini"
+        ],
+        "removes": [
+          "InstaGibPlus.ini"
+        ],
+        "pg_values": null
+      },
+      {
+        "id": "20261220-101505",
+        "at": "2026-12-20T09:15:05Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "import",
+          "source": "C:\\UnrealTournament"
+        },
+        "build": {
+          "tag": "v469f-rc7",
+          "arch": "windows-amd64"
+        },
+        "same_build": true,
+        "keys_recorded": true,
+        "files": [
+          "UnrealTournament.ini",
+          "User.ini",
+          "InstaGibPlus.ini"
+        ],
+        "removes": [],
+        "pg_values": null
+      },
+      {
+        "id": "20261210-213000",
+        "at": "2026-12-10T20:30:00Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "manual"
+        },
+        "build": {
+          "tag": "v469e",
+          "arch": "windows-x86"
+        },
+        "same_build": false,
+        "keys_recorded": true,
+        "files": [
+          "UnrealTournament.ini",
+          "User.ini"
+        ],
+        "removes": [],
+        "pg_values": "no_list"
+      }
+    ],
+    "step": "20261220-101540"
+  },
+  "restore": {
+    "command": "ut99_backup_restore",
+    "requests": [
+      {
+        "name": "Undo in the note, for the step B it shows",
+        "args": {
+          "id": "20261220-101540",
+          "backup": true,
+          "undo": true,
+          "removes": [
+            "InstaGibPlus.ini"
+          ]
+        }
+      },
+      {
+        "name": "Restore of A in the list, without a backup",
+        "args": {
+          "id": "20261220-101505",
+          "backup": false,
+          "undo": false,
+          "removes": []
+        }
+      }
+    ],
+    "step_changed": {
+      "name": "Undo of A after B became the step: nothing touched, the list as it is now",
+      "value": {
+        "message": "Your latest settings change isn't the one this Undo was for any more, so nothing was put back.",
+        "backup": null,
+        "restored": [],
+        "left": [],
+        "step_changed": {
+          "backups": [
+            {
+              "id": "20261220-101540",
+              "at": "2026-12-20T09:15:40Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "import",
+                "source": "C:\\UnrealTournament"
+              },
+              "build": {
+                "tag": "v469f-rc7",
+                "arch": "windows-amd64"
+              },
+              "same_build": true,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini"
+              ],
+              "removes": [
+                "InstaGibPlus.ini"
+              ],
+              "pg_values": null
+            },
+            {
+              "id": "20261220-101505",
+              "at": "2026-12-20T09:15:05Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "import",
+                "source": "C:\\UnrealTournament"
+              },
+              "build": {
+                "tag": "v469f-rc7",
+                "arch": "windows-amd64"
+              },
+              "same_build": true,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini",
+                "InstaGibPlus.ini"
+              ],
+              "removes": [],
+              "pg_values": null
+            },
+            {
+              "id": "20261210-213000",
+              "at": "2026-12-10T20:30:00Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "manual"
+              },
+              "build": {
+                "tag": "v469e",
+                "arch": "windows-x86"
+              },
+              "same_build": false,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini"
+              ],
+              "removes": [],
+              "pg_values": "no_list"
+            }
+          ],
+          "step": "20261220-101540"
+        }
+      }
+    },
+    "removed": {
+      "name": "B restored without a backup: InstaGibPlus.ini deleted",
+      "value": {
+        "backup": null,
+        "restored": [
+          "UnrealTournament.ini",
+          "User.ini"
+        ],
+        "removed": [
+          "InstaGibPlus.ini"
+        ],
+        "already": false,
+        "pg_added": [],
+        "pg_not_added": null,
+        "list": null,
+        "pruned": [],
+        "notes": []
+      }
+    },
+    "removals_changed": {
+      "name": "Restore of B after User.ini went missing while the question was open: nothing touched, the list as it is now",
+      "list_while_asking": {
+        "backups": [
+          {
+            "id": "20261220-101540",
+            "at": "2026-12-20T09:15:40Z",
+            "restored_at": null,
+            "reason": {
+              "kind": "import",
+              "source": "C:\\UnrealTournament"
+            },
+            "build": {
+              "tag": "v469f-rc7",
+              "arch": "windows-amd64"
+            },
+            "same_build": true,
+            "keys_recorded": true,
+            "files": [
+              "UnrealTournament.ini",
+              "User.ini"
+            ],
+            "removes": [
+              "User.ini",
+              "InstaGibPlus.ini"
+            ],
+            "pg_values": null
+          },
+          {
+            "id": "20261220-101505",
+            "at": "2026-12-20T09:15:05Z",
+            "restored_at": null,
+            "reason": {
+              "kind": "import",
+              "source": "C:\\UnrealTournament"
+            },
+            "build": {
+              "tag": "v469f-rc7",
+              "arch": "windows-amd64"
+            },
+            "same_build": true,
+            "keys_recorded": true,
+            "files": [
+              "UnrealTournament.ini",
+              "User.ini",
+              "InstaGibPlus.ini"
+            ],
+            "removes": [],
+            "pg_values": null
+          },
+          {
+            "id": "20261210-213000",
+            "at": "2026-12-10T20:30:00Z",
+            "restored_at": null,
+            "reason": {
+              "kind": "manual"
+            },
+            "build": {
+              "tag": "v469e",
+              "arch": "windows-x86"
+            },
+            "same_build": false,
+            "keys_recorded": true,
+            "files": [
+              "UnrealTournament.ini",
+              "User.ini"
+            ],
+            "removes": [],
+            "pg_values": "no_list"
+          }
+        ],
+        "step": "20261220-101540"
+      },
+      "value": {
+        "message": "The settings files Restore would delete changed, so nothing was restored.",
+        "backup": null,
+        "restored": [],
+        "left": [],
+        "removals_changed": true,
+        "list": {
+          "backups": [
+            {
+              "id": "20261220-101540",
+              "at": "2026-12-20T09:15:40Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "import",
+                "source": "C:\\UnrealTournament"
+              },
+              "build": {
+                "tag": "v469f-rc7",
+                "arch": "windows-amd64"
+              },
+              "same_build": true,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini"
+              ],
+              "removes": [
+                "User.ini",
+                "InstaGibPlus.ini"
+              ],
+              "pg_values": null
+            },
+            {
+              "id": "20261220-101505",
+              "at": "2026-12-20T09:15:05Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "import",
+                "source": "C:\\UnrealTournament"
+              },
+              "build": {
+                "tag": "v469f-rc7",
+                "arch": "windows-amd64"
+              },
+              "same_build": true,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini",
+                "InstaGibPlus.ini"
+              ],
+              "removes": [],
+              "pg_values": null
+            },
+            {
+              "id": "20261210-213000",
+              "at": "2026-12-10T20:30:00Z",
+              "restored_at": null,
+              "reason": {
+                "kind": "manual"
+              },
+              "build": {
+                "tag": "v469e",
+                "arch": "windows-x86"
+              },
+              "same_build": false,
+              "keys_recorded": true,
+              "files": [
+                "UnrealTournament.ini",
+                "User.ini"
+              ],
+              "removes": [],
+              "pg_values": "no_list"
+            }
+          ],
+          "step": "20261220-101540"
+        }
+      }
+    }
+  },
+  "install_failures": [
+    {
+      "name": "a sentence",
+      "value": "The download failed."
+    },
+    {
+      "name": "the backend's cancel",
+      "value": "cancelled"
+    },
+    {
+      "name": "the game switched, the launcher couldn't record it",
+      "value": {
+        "message": "The launcher couldn't save which build is installed.",
+        "cancelled": false,
+        "switched": true,
+        "notes": []
+      }
+    },
+    {
+      "name": "cancelled with a runtime file left",
+      "value": {
+        "message": "cancelled",
+        "cancelled": true,
+        "switched": false,
+        "notes": [
+          "vcruntime140.dll stayed in System64."
+        ]
+      }
+    }
+  ],
+  "repair_asks": [
+    {
+      "name": "asks first, no backup made yet",
+      "value": {
+        "confirm_runtime": true,
+        "confirm_previous": null
+      }
+    },
+    {
+      "name": "asks again after it backed up the settings and removed two old backups",
+      "value": {
+        "confirm_runtime": true,
+        "confirm_previous": null,
+        "backup_taken": "20261220-120000",
+        "pruned": [
+          "20261201-100000",
+          "20261202-100000"
+        ]
+      }
+    },
+    {
+      "name": "asks once more, nothing new made",
+      "value": {
+        "confirm_runtime": true,
+        "confirm_previous": null
+      }
+    }
+  ]
+}

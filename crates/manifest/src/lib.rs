@@ -23,6 +23,8 @@
 mod error;
 mod schema;
 pub mod slh_dsa;
+#[cfg(feature = "ut99")]
+pub mod ut99;
 
 use chrono::{DateTime, Utc};
 use minisign_verify::{PublicKey, Signature};
@@ -98,49 +100,20 @@ impl Manifest {
     ) -> Result<Self> {
         // 1. Decode and verify both signatures first. Any failure here
         //    short-circuits before serde_json sees a single byte.
-        let signature = Signature::decode(&signatures.minisig)
-            .map_err(|err| Error::SignatureMalformed(err.to_string()))?;
-        trust_root
-            .minisign
-            .verify(json_bytes, &signature, false)
-            .map_err(|_| Error::SignatureInvalid)?;
-        slh_dsa::verify(json_bytes, &signatures.slh_dsa, &trust_root.slh_dsa)?;
-        debug!(
-            json_len = json_bytes.len(),
-            "both manifest signatures verified"
-        );
+        verify_signatures(json_bytes, signatures, trust_root)?;
 
         // 2. Parse the (now-trusted) JSON.
         let manifest: Manifest = serde_json::from_slice(json_bytes)?;
 
         // 3. Enforce invariants. Cheapest check first.
-        if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
-            return Err(Error::SchemaVersionUnsupported {
-                got: manifest.schema_version,
-                supported: SUPPORTED_SCHEMA_VERSION,
-            });
+        Envelope {
+            schema_version: manifest.schema_version,
+            supported_schema_version: SUPPORTED_SCHEMA_VERSION,
+            expires_at: manifest.expires_at,
+            min_launcher_version: &manifest.min_launcher_version,
+            sequence: manifest.sequence,
         }
-        if manifest.expires_at <= now {
-            return Err(Error::Expired {
-                expires_at: manifest.expires_at,
-                now,
-            });
-        }
-        if manifest.min_launcher_version > *current_launcher_version {
-            return Err(Error::LauncherTooOld {
-                required: manifest.min_launcher_version.clone(),
-                current: current_launcher_version.clone(),
-            });
-        }
-        // Anti-replay / anti-downgrade: reject a manifest older than the
-        // highest sequence we have already accepted, even though its
-        // signature and `expires_at` still check out.
-        if manifest.sequence < min_sequence {
-            return Err(Error::SequenceTooOld {
-                got: manifest.sequence,
-                minimum: min_sequence,
-            });
-        }
+        .check(now, current_launcher_version, min_sequence)?;
 
         // Path-traversal guard: the installer joins each `pak_filename` onto
         // the paks/plugins directory to place the downloaded bytes, so a name
@@ -160,6 +133,81 @@ impl Manifest {
         }
 
         Ok(manifest)
+    }
+}
+
+/// Verify both of a manifest's signatures over `json_bytes` against
+/// `trust_root`: the minisign (Ed25519) one, pre-hashed only (legacy
+/// signatures are refused), then the SLH-DSA one (see [`slh_dsa`]).
+///
+/// The first step for every manifest kind: nothing may parse the bytes until
+/// this has returned `Ok`.
+pub(crate) fn verify_signatures(
+    json_bytes: &[u8],
+    signatures: &ManifestSignatures,
+    trust_root: &TrustRoot,
+) -> Result<()> {
+    let signature = Signature::decode(&signatures.minisig)
+        .map_err(|err| Error::SignatureMalformed(err.to_string()))?;
+    trust_root
+        .minisign
+        .verify(json_bytes, &signature, false)
+        .map_err(|_| Error::SignatureInvalid)?;
+    slh_dsa::verify(json_bytes, &signatures.slh_dsa, &trust_root.slh_dsa)?;
+    debug!(
+        json_len = json_bytes.len(),
+        "both manifest signatures verified"
+    );
+    Ok(())
+}
+
+/// The fields every manifest kind carries, and the invariants checked on them
+/// once the signature has verified.
+pub(crate) struct Envelope<'a> {
+    pub(crate) schema_version: u32,
+    pub(crate) supported_schema_version: u32,
+    pub(crate) expires_at: DateTime<Utc>,
+    pub(crate) min_launcher_version: &'a Version,
+    pub(crate) sequence: u64,
+}
+
+impl Envelope<'_> {
+    /// Schema version, freshness, minimum launcher and replay sequence, in
+    /// that order.
+    pub(crate) fn check(
+        &self,
+        now: DateTime<Utc>,
+        current_launcher_version: &Version,
+        min_sequence: u64,
+    ) -> Result<()> {
+        if self.schema_version != self.supported_schema_version {
+            return Err(Error::SchemaVersionUnsupported {
+                got: self.schema_version,
+                supported: self.supported_schema_version,
+            });
+        }
+        if self.expires_at <= now {
+            return Err(Error::Expired {
+                expires_at: self.expires_at,
+                now,
+            });
+        }
+        if self.min_launcher_version > current_launcher_version {
+            return Err(Error::LauncherTooOld {
+                required: self.min_launcher_version.clone(),
+                current: current_launcher_version.clone(),
+            });
+        }
+        // Anti-replay / anti-downgrade: reject a manifest older than the
+        // highest sequence we have already accepted, even though its
+        // signature and `expires_at` still check out.
+        if self.sequence < min_sequence {
+            return Err(Error::SequenceTooOld {
+                got: self.sequence,
+                minimum: min_sequence,
+            });
+        }
+        Ok(())
     }
 }
 

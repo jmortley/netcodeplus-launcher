@@ -1,0 +1,4 @@
+{
+  "build": { "kind": "build", "tag": "v469f-rc7", "arch": "windows-amd64", "sha256": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e" },
+  "files": { "kind": "files" }
+}

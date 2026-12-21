@@ -1,0 +1,167 @@
+/* UT99 install progress (ut99-progress.ts): stage tracker, bar, amounts. */
+.ut99-prog {
+  --ut99-prog-dot: 26px;
+  --ut99-prog-off: var(--hub-sep);
+  margin: 14px 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the four stages ---- */
+.ut99-prog-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.ut99-prog-stages li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: center;
+  color: var(--txt-dim);
+  font-size: 13px;
+  line-height: 1.3;
+}
+/* The line from the previous stage's dot to this one's. */
+.ut99-prog-stages li + li::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--ut99-prog-dot) / 2 - 1px);
+  right: calc(50% + var(--ut99-prog-dot) / 2 + 6px);
+  left: calc(-50% + var(--ut99-prog-dot) / 2 + 6px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ut99-prog-off);
+}
+.ut99-prog-stages li.is-done + li::before { background: var(--accent); }
+.ut99-prog-dot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--ut99-prog-dot);
+  height: var(--ut99-prog-dot);
+  border-radius: 50%;
+  border: 2px solid var(--ut99-prog-off);
+  background: var(--panel-2);
+  color: var(--txt-dim);
+  font-size: 12px;
+  font-weight: 650;
+  transition: background-color .25s ease, border-color .25s ease, color .25s ease;
+}
+.ut99-prog-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ut99-prog-stages .is-active { color: var(--txt); font-weight: 650; }
+.ut99-prog-stages .is-active .ut99-prog-dot {
+  border-color: var(--accent-hi);
+  color: var(--accent-hi);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.ut99-prog-stages .is-done { color: var(--txt); }
+.ut99-prog-stages .is-done .ut99-prog-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: transparent;
+  position: relative;
+}
+/* A check mark over the number. */
+.ut99-prog-stages .is-done .ut99-prog-dot::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 10px;
+  margin-top: -2px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.ut99-prog-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ut99-prog-step {
+  margin: 0 0 4px;
+  color: var(--txt-dim);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+/* ---- the operation ---- */
+.ut99-prog-head,
+.ut99-prog-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+.ut99-prog-label { color: var(--txt); font-weight: 600; min-width: 0; }
+.ut99-prog-pct { color: var(--txt); font-weight: 650; margin-left: auto; }
+.ut99-prog-meta { color: var(--txt-dim); font-size: 13px; min-height: 1.5em; }
+.ut99-prog-rate { margin-left: auto; text-align: right; }
+
+.ut99-prog-bar {
+  position: relative;
+  height: 8px;
+  margin: 8px 0 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--ut99-prog-off);
+}
+.ut99-prog-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hi));
+  transition: width .3s ease;
+}
+/* No measure: a sweep, never a made-up width. */
+.ut99-prog-bar.is-indeterminate .ut99-prog-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  transition: none;
+  animation: ut99-prog-sweep 1.4s ease-in-out infinite;
+}
+@keyframes ut99-prog-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ut99-prog-dot, .ut99-prog-fill { transition: none; }
+  .ut99-prog-bar.is-indeterminate .ut99-prog-fill {
+    width: 100%;
+    animation: none;
+    opacity: .45;
+    background: repeating-linear-gradient(-45deg, var(--accent) 0 8px, var(--accent-hi) 8px 16px);
+  }
+}
+
+.ut99-prog.is-compact { margin-top: 10px; }
+
+/* Narrow: only the current stage keeps its name; the step line names it. */
+@container (max-width: 520px) {
+  .ut99-prog { --ut99-prog-dot: 22px; }
+  .ut99-prog-stages li:not(.is-active) .ut99-prog-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ut99-prog-stages .is-active .ut99-prog-name { font-size: 12px; white-space: normal; }
+  .ut99-prog-rate { margin-left: 0; text-align: left; flex-basis: 100%; }
+}

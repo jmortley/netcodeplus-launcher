@@ -8,6 +8,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { initUt99, renderUt99 } from "./ut99";
 
 interface UtInstall {
   root: string;
@@ -7305,6 +7306,7 @@ function switchView(name: string): void {
   if (name === "servers") void renderServers();
   // Load registered editor installs whenever the Editor tab is opened.
   if (name === "editor") void renderEditor();
+  if (name === "ut99") void renderUt99();
 }
 document.querySelectorAll<HTMLButtonElement>(".nav").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.nav ?? "home"));
@@ -7808,4 +7810,5 @@ function wireOnboardingReset(): void {
 
 void showVersion();
 void loadAll();
+void initUt99();
 wireOnboardingReset();

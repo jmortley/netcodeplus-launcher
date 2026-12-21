@@ -15,7 +15,17 @@ mod installer;
 mod presence;
 mod trust_root;
 mod updates;
+#[cfg(feature = "ut99")]
+mod ut99;
 mod webview2;
+
+/// Whether this build carries the UT99 tab, so the front end can decide whether
+/// to show it. The first release is Windows only: a build for another system
+/// cannot start the game, so it does not offer the install.
+#[tauri::command]
+fn ut99_enabled() -> bool {
+    cfg!(all(feature = "ut99", windows))
+}
 
 pub use elevated::{run_elevated_install, run_elevated_install_openal, run_elevated_install_ut4ac};
 
@@ -185,9 +195,122 @@ pub fn run() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let _ = app.deep_link().register_all();
             }
+            // The UT99 tab's log file, next to state.json. The tab only exists
+            // on Windows (`ut99_enabled`), so other targets set up no log. A
+            // runtime check keeps the module compiled and used on every target.
+            #[cfg(feature = "ut99")]
+            if ut99_enabled() {
+                ut99::log::init(app.handle());
+                ut99::import::sweep_unpacked(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ut99_enabled,
+            #[cfg(feature = "ut99")]
+            ut99::log::ut99_log_error,
+            #[cfg(feature = "ut99")]
+            ut99::log::ut99_open_log,
+            #[cfg(feature = "ut99")]
+            ut99::ut99_manifest_status,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_status,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_options,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_high_priority,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_dismiss,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_backups_kept,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_install,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_reinstall,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_reset_settings,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_renderer,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_hrtf,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_set_frame_rate_limit,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_mouse,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_set_mouse,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_mouse_from_ut4,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_preview_mouse,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_preview_mouse_from_ut4,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_set_game_sensitivity,
+            #[cfg(feature = "ut99")]
+            ut99::mouse::ut99_preview_game_sensitivity,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_cancel,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_revert,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_discard_previous,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_launch,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_game_running,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_install_vc_runtime,
+            #[cfg(feature = "ut99")]
+            ut99::install::ut99_open_folder,
+            #[cfg(feature = "ut99")]
+            ut99::verify::ut99_verify,
+            #[cfg(feature = "ut99")]
+            ut99::verify::ut99_repair,
+            #[cfg(feature = "ut99")]
+            ut99::help::ut99_help,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_scan,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_apply,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backups_list,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_now,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_profile,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_restore,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_dismiss_step,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_set_locked,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_rename,
+            #[cfg(feature = "ut99")]
+            ut99::backup::ut99_backup_overwrite,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_open_source,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_unpack,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_discard,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_import_choose,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_settings_export,
+            #[cfg(feature = "ut99")]
+            ut99::import::ut99_settings_export_ready,
+            #[cfg(feature = "ut99")]
+            ut99::check::ut99_settings_check_local,
+            #[cfg(feature = "ut99")]
+            ut99::check::ut99_settings_use_pg,
+            #[cfg(feature = "ut99")]
+            ut99::check::ut99_settings_use_pg_all,
+            #[cfg(feature = "ut99")]
+            ut99::aimtrainer::ut99_aimtrainer_status,
+            #[cfg(feature = "ut99")]
+            ut99::aimtrainer::ut99_aimtrainer_launch,
             commands::detect_installs,
             commands::check_install,
             commands::affinity_presets,
@@ -317,6 +440,12 @@ pub fn run() {
             updates::launcher_update_status,
             updates::download_and_apply_launcher_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            #[cfg(feature = "ut99")]
+            if let tauri::RunEvent::Exit = _event {
+                ut99::content::cancel();
+            }
+        });
 }

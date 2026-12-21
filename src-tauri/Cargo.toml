@@ -20,6 +20,12 @@ workspace = true
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# The UT99 tab is built only with this feature, so a release can be cut without
+# it until it is ready. Off by default; forwards to the host and manifest
+# crates' UT99 support.
+ut99 = ["ncp-host/ut99", "ncp-manifest/ut99", "dep:tracing"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
@@ -63,6 +69,10 @@ ncp-net = { path = "../crates/net" }
 ncp-manifest = { path = "../crates/manifest" }
 ncp-planner = { path = "../crates/planner" }
 
+# The UT99 tab's log file (src/ut99/log.rs): a small subscriber of its own
+# over the `tracing` the library crates already use. Only with `ut99`.
+tracing = { workspace = true, optional = true }
+
 # Verifies update-manifest signatures against the compiled-in trust root
 # (src/trust_root.rs). Same version the manifest crate uses, so the PublicKey
 # type matches across the F1 verification path.
@@ -72,6 +82,19 @@ minisign-verify = { workspace = true }
 # running launcher version (min-launcher gate) at the command boundary.
 chrono = { workspace = true }
 semver = { workspace = true }
+
+# Test-only: sign throwaway UT99 manifests and give them a scratch state file
+# (src/ut99.rs tests). Versions come from the workspace table.
+[dev-dependencies]
+minisign = { workspace = true }
+tempfile = { workspace = true }
+fips205 = { workspace = true }
+rand_core = { workspace = true }
+base64 = { workspace = true }
+# Test-only: the UT99 Repair test (src/ut99/content.rs) downloads one of PG's
+# files, which arrive as a zip. Same version and features as ncp-host's, so
+# it adds no new crate to the build.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # WebView2-runtime pre-flight (src/webview2.rs): a Tauri app's UI is rendered by
 # the Edge WebView2 runtime; debloated Windows images strip it, which makes the

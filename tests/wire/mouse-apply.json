@@ -1,0 +1,69 @@
+{
+  "basis": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 },
+  "cases": [
+    {
+      "name": "distance typed, shared boxes as shown",
+      "boxes": {
+        "dpi": "800", "cm": "34.5", "gameSens": "2.1", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "100", "turnSpeed": "1", "lookSpeed": "1",
+        "last": "cm", "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": 34.5,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
+        }
+      }
+    },
+    {
+      "name": "distance as shown, field of view typed",
+      "boxes": {
+        "dpi": "800", "cm": "34.50", "gameSens": "2.1", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "110", "turnSpeed": "1", "lookSpeed": "1",
+        "last": null, "fovTyped": true, "turnSpeedTyped": false, "lookSpeedTyped": false
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": null,
+          "shared": { "fov": 110, "turnSpeed": null, "lookSpeed": null },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 }
+        }
+      }
+    },
+    {
+      "name": "every box typed",
+      "boxes": {
+        "dpi": "800", "cm": "30", "gameSens": "", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "105", "turnSpeed": "1.5", "lookSpeed": "-1.5",
+        "last": "cm", "fovTyped": true, "turnSpeedTyped": true, "lookSpeedTyped": true
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": 30,
+          "shared": { "fov": 105, "turnSpeed": 1.5, "lookSpeed": -1.5 },
+          "shown": null
+        }
+      }
+    },
+    {
+      "name": "no DPI, distance and sensitivity as shown, up/down typed",
+      "boxes": {
+        "dpi": "", "cm": "", "gameSens": "3.000000", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "100", "turnSpeed": "1", "lookSpeed": "-1",
+        "last": null, "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": true
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": null, "cm360": null,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": -1 },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
+        }
+      }
+    }
+  ]
+}

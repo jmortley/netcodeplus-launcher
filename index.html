@@ -71,6 +71,10 @@
               <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9" /><path d="M12 20V4" /><path d="M19 20v-7" /></svg>
               STATS
             </button>
+            <button class="nav" data-nav="ut99" id="nav-ut99" type="button" style="display:none">
+              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7" /><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" /></svg>
+              UT99
+            </button>
           </div>
           <div class="nav-group nav-bottom">
             <button class="nav" data-nav="editor" id="nav-editor" type="button" style="display:none">
@@ -159,6 +163,15 @@
 
           <section id="view-stats" class="view">
             <div id="stats-panel" class="status">…</div>
+          </section>
+
+          <section id="view-ut99" class="view">
+            <div class="ut99-header">
+              <h2>Unreal Tournament <span>1999</span></h2>
+              <button type="button" id="ut99-help-toggle" class="link-btn">Help</button>
+            </div>
+            <div id="ut99-panel">Loading…</div>
+            <div id="ut99-help" hidden></div>
           </section>
 
           <section id="view-addons" class="view">

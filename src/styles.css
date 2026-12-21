@@ -2417,3 +2417,28 @@ body {
   border-color: var(--accent);
   color: var(--accent-hi);
 }
+
+/* UT99 tab: a check against the manifest is in flight. */
+.ut99-checking {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--accent-hi);
+  font-size: 0.85rem;
+  margin: 0.15rem 0 0.4rem;
+}
+.ut99-checking::before {
+  content: "";
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ut99-spin 0.8s linear infinite;
+}
+@keyframes ut99-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
