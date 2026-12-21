@@ -11,6 +11,20 @@ description = "Host-system I/O for the NetcodePlus launcher: persistent state fi
 [lints]
 workspace = true
 
+[features]
+# Unreal Tournament (1999) install support: every UT99 module of this crate
+# (`ut99`, `sens`). Off by default, so a build without the UT99 tab carries
+# none of that code, nor the CD image reader. On Windows it also turns on
+# `windows-sys`'s `Win32_Graphics_Gdi`, for the one display-mode query
+# (`ut99::pc`, `EnumDisplayDevicesW` + `EnumDisplaySettingsW`).
+ut99 = [
+    "ncp-manifest/ut99",
+    "dep:hadris-iso",
+    "dep:chrono",
+    "dep:md-5",
+    "windows-sys/Win32_Graphics_Gdi",
+]
+
 [dependencies]
 ncp-planner = { path = "../planner" }
 ncp-manifest = { path = "../manifest" }
@@ -23,6 +37,9 @@ dirs = { workspace = true }
 # Semver compare for post-update detection (recorded vs running launcher
 # version) in `shortcut::detect_outdated_launcher`.
 semver = { workspace = true }
+# The content index's `generated_at` time stamp (`ut99::content`); already
+# in the build through ncp-manifest.
+chrono = { workspace = true, optional = true }
 
 # Plugin ZIP extraction. Decompression only, pure-Rust deflate
 # (flate2 + zlib-rs) — default features OFF drops bzip2/zstd/lzma/aes and
@@ -36,6 +53,12 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # step re-verifies integrity itself (closes the verify→install TOCTOU) rather
 # than trusting bytes the unelevated parent verified.
 sha2 = { workspace = true }
+# Directory tree of the UT99 GOTY CD image (`ut99::iso`). Only the parsing;
+# name checks, extent bounds and the file copy stay in our code.
+hadris-iso = { workspace = true, optional = true }
+# Looks an old install's renderer binary up in ACE's file list, which lists
+# builds by MD5 (`ut99::import::look`). Identification only.
+md-5 = { workspace = true, optional = true }
 
 # .lnk parsing is only used on Windows (desktop-shortcut detection);
 # other targets fall back to directory probing + the folder picker.

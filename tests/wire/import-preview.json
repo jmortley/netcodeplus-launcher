@@ -1,0 +1,142 @@
+{
+  "demos": false,
+  "digest": "c0ffee",
+  "found": [
+    "User.ini",
+    "InstaGibPlus.ini"
+  ],
+  "groups": [
+    {
+      "group": "crosshair_hud",
+      "label": "Crosshair and HUD",
+      "notes": [],
+      "rows": [
+        {
+          "entries": [
+            {
+              "file": "InstaGibPlus.ini",
+              "key": "CrosshairLayers[1]",
+              "now": "(bUse=False)",
+              "old": "(bUse=True)",
+              "section": "ClientSettings",
+              "yours": "(bUse=True)"
+            }
+          ],
+          "group": "crosshair_hud",
+          "id": "unit:igplus_crosshair",
+          "label": "InstaGibPlus crosshair",
+          "left_out": [],
+          "lines": [],
+          "note": null,
+          "packs": [],
+          "question": {
+            "key": "crosshair-question-key-1",
+            "no": [
+              {
+                "file": "InstaGibPlus.ini",
+                "key": "bUseCrosshairFactory",
+                "now": "True",
+                "old": "False",
+                "section": "ClientSettings",
+                "yours": "False"
+              },
+              {
+                "file": "User.ini",
+                "key": "Crosshair",
+                "now": "3",
+                "old": "9",
+                "section": "Engine.HUD",
+                "yours": "9"
+              },
+              {
+                "file": "User.ini",
+                "key": "CrosshairCount",
+                "now": "12",
+                "old": "20",
+                "section": "Botpack.ChallengeHUD",
+                "yours": "20"
+              }
+            ],
+            "no_label": "No, use PG's crosshair",
+            "no_line": "The InstaGibPlus crosshair is switched off, so the game shows PG's crosshair.",
+            "text": "Use the crosshair from your other UT99?",
+            "with": [
+              "unit:crosshairs"
+            ]
+          },
+          "ticked": true,
+          "unit": true
+        },
+        {
+          "entries": [
+            {
+              "file": "User.ini",
+              "key": "Crosshair",
+              "now": "3",
+              "old": "1",
+              "section": "Engine.HUD",
+              "yours": "1"
+            },
+            {
+              "file": "User.ini",
+              "key": "CrosshairCount",
+              "now": "12",
+              "old": "15",
+              "section": "Botpack.ChallengeHUD",
+              "yours": "15"
+            },
+            {
+              "file": "User.ini",
+              "key": "CrossHairs[1]",
+              "now": "CrossDot.CrossDot0",
+              "old": "MyXhair.Ring",
+              "section": "Botpack.ChallengeHUD",
+              "yours": "MyXhair.Ring"
+            }
+          ],
+          "group": "crosshair_hud",
+          "id": "unit:crosshairs",
+          "label": "Your crosshair list and pick",
+          "left_out": [],
+          "lines": [],
+          "note": null,
+          "packs": [
+            {
+              "bytes": 2048,
+              "folder": "Textures",
+              "name": "MyXhair.utx"
+            }
+          ],
+          "question": null,
+          "ticked": true,
+          "unit": true
+        },
+        {
+          "entries": [
+            {
+              "file": "User.ini",
+              "key": "Opacity",
+              "now": "16",
+              "old": "12",
+              "section": "Botpack.ChallengeHUD",
+              "yours": "12"
+            }
+          ],
+          "group": "crosshair_hud",
+          "id": "Botpack.ChallengeHUD/Opacity",
+          "label": "HUD opacity",
+          "left_out": [],
+          "lines": [],
+          "note": null,
+          "packs": [],
+          "question": null,
+          "ticked": true,
+          "unit": false
+        }
+      ]
+    }
+  ],
+  "kept": [],
+  "source": "C:\\UnrealTournament",
+  "unread": []
+}

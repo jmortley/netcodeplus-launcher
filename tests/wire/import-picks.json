@@ -1,0 +1,120 @@
+[
+  {
+    "name": "yes",
+    "ticked": ["unit:igplus_crosshair", "unit:crosshairs", "Botpack.ChallengeHUD/Opacity"],
+    "answers": { "unit:igplus_crosshair": true },
+    "unticked": [],
+    "picks": [
+      {
+        "id": "unit:igplus_crosshair",
+        "entries": [{ "file": "InstaGibPlus.ini", "section": "ClientSettings", "key": "CrosshairLayers[1]", "now": "(bUse=False)", "old": "(bUse=True)", "yours": "(bUse=True)" }],
+        "answer": { "question": "crosshair-question-key-1", "yes": true }
+      },
+      {
+        "id": "unit:crosshairs",
+        "entries": [
+          { "file": "User.ini", "section": "Engine.HUD", "key": "Crosshair", "now": "3", "old": "1", "yours": "1" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrosshairCount", "now": "12", "old": "15", "yours": "15" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrossHairs[1]", "now": "CrossDot.CrossDot0", "old": "MyXhair.Ring", "yours": "MyXhair.Ring" }
+        ]
+      },
+      {
+        "id": "Botpack.ChallengeHUD/Opacity",
+        "entries": [{ "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "Opacity", "now": "16", "old": "12", "yours": "12" }]
+      }
+    ]
+  },
+  {
+    "name": "no",
+    "ticked": ["unit:igplus_crosshair", "unit:crosshairs", "Botpack.ChallengeHUD/Opacity"],
+    "answers": { "unit:igplus_crosshair": false },
+    "unticked": [],
+    "picks": [
+      {
+        "id": "unit:igplus_crosshair",
+        "entries": [
+          { "file": "InstaGibPlus.ini", "section": "ClientSettings", "key": "bUseCrosshairFactory", "now": "True", "old": "False", "yours": "False" },
+          { "file": "User.ini", "section": "Engine.HUD", "key": "Crosshair", "now": "3", "old": "9", "yours": "9" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrosshairCount", "now": "12", "old": "20", "yours": "20" }
+        ],
+        "answer": { "question": "crosshair-question-key-1", "yes": false }
+      },
+      {
+        "id": "unit:crosshairs",
+        "entries": [
+          { "file": "User.ini", "section": "Engine.HUD", "key": "Crosshair", "now": "3", "old": "1", "yours": "1" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrosshairCount", "now": "12", "old": "15", "yours": "15" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrossHairs[1]", "now": "CrossDot.CrossDot0", "old": "MyXhair.Ring", "yours": "MyXhair.Ring" }
+        ]
+      },
+      {
+        "id": "Botpack.ChallengeHUD/Opacity",
+        "entries": [{ "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "Opacity", "now": "16", "old": "12", "yours": "12" }]
+      }
+    ]
+  },
+  {
+    "name": "unanswered",
+    "ticked": ["unit:igplus_crosshair", "unit:crosshairs", "Botpack.ChallengeHUD/Opacity"],
+    "answers": {},
+    "unticked": [],
+    "picks": [
+      {
+        "id": "unit:igplus_crosshair",
+        "entries": [{ "file": "InstaGibPlus.ini", "section": "ClientSettings", "key": "CrosshairLayers[1]", "now": "(bUse=False)", "old": "(bUse=True)", "yours": "(bUse=True)" }],
+        "answer": { "question": "crosshair-question-key-1", "yes": null }
+      },
+      {
+        "id": "unit:crosshairs",
+        "entries": [
+          { "file": "User.ini", "section": "Engine.HUD", "key": "Crosshair", "now": "3", "old": "1", "yours": "1" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrosshairCount", "now": "12", "old": "15", "yours": "15" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrossHairs[1]", "now": "CrossDot.CrossDot0", "old": "MyXhair.Ring", "yours": "MyXhair.Ring" }
+        ]
+      },
+      {
+        "id": "Botpack.ChallengeHUD/Opacity",
+        "entries": [{ "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "Opacity", "now": "16", "old": "12", "yours": "12" }]
+      }
+    ]
+  },
+  {
+    "name": "question unticked",
+    "ticked": ["unit:crosshairs", "Botpack.ChallengeHUD/Opacity"],
+    "answers": {},
+    "unticked": [{ "id": "unit:igplus_crosshair", "question": "crosshair-question-key-1" }],
+    "picks": [
+      {
+        "id": "unit:crosshairs",
+        "entries": [
+          { "file": "User.ini", "section": "Engine.HUD", "key": "Crosshair", "now": "3", "old": "1", "yours": "1" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrosshairCount", "now": "12", "old": "15", "yours": "15" },
+          { "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "CrossHairs[1]", "now": "CrossDot.CrossDot0", "old": "MyXhair.Ring", "yours": "MyXhair.Ring" }
+        ]
+      },
+      {
+        "id": "Botpack.ChallengeHUD/Opacity",
+        "entries": [{ "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "Opacity", "now": "16", "old": "12", "yours": "12" }]
+      }
+    ]
+  },
+  {
+    "name": "group unticked",
+    "ticked": [],
+    "answers": {},
+    "unticked": [{ "id": "unit:igplus_crosshair", "question": "crosshair-question-key-1" }],
+    "picks": []
+  },
+  {
+    "name": "no question",
+    "ticked": ["Botpack.ChallengeHUD/Opacity"],
+    "answers": {},
+    "unticked": [{ "id": "unit:igplus_crosshair", "question": "crosshair-question-key-1" }],
+    "picks": [
+      {
+        "id": "Botpack.ChallengeHUD/Opacity",
+        "entries": [{ "file": "User.ini", "section": "Botpack.ChallengeHUD", "key": "Opacity", "now": "16", "old": "12", "yours": "12" }]
+      }
+    ]
+  }
+]
