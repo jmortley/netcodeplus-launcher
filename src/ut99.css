@@ -1,0 +1,381 @@
+/* The UT99 view shares the shell's themes, not the UT4 install card layout. */
+#view-ut99 {
+  container-type: inline-size;
+  max-width: 1120px;
+  margin-inline: auto;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  --ut99-error: #ff9090;
+}
+:root[data-theme="light"] #view-ut99 {
+  --ut99-error: #b42323;
+  color-scheme: light;
+}
+.ut99-header,
+.ut99-row,
+.ut99-advanced-row,
+.ut99-audio,
+.ut99-fps-limit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.ut99-header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.ut99-header h2 {
+  color: var(--txt);
+  font-size: 23px;
+  letter-spacing: -.02em;
+  text-transform: none;
+  margin: 0;
+}
+.ut99-header h2 span {
+  font-size: 19px;
+  font-weight: 400;
+  color: var(--txt-dim);
+}
+#view-ut99 #ut99-help-toggle { margin: 0; }
+#ut99-panel button { margin: 0; }
+#ut99-panel button:disabled { opacity: .55; cursor: not-allowed; }
+#ut99-panel .link-btn { font-size: 13px; text-underline-offset: 3px; }
+#ut99-panel .src { color: var(--txt-dim); font-size: 13px; }
+#ut99-panel .ok { margin: 0; font-weight: 500; }
+#ut99-panel .ut99-danger, .ut99-blocker { color: var(--ut99-error); }
+#view-ut99 :focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; }
+.ut99-notes { display: grid; gap: 5px; margin-bottom: 16px; font-size: 13px; line-height: 1.5; }
+.ut99-note-attention { --note-color: var(--orange); }
+.ut99-note-info { --note-color: var(--accent-hi); }
+.ut99-note-history { --note-color: #31bd85; }
+.ut99-notes > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border-left: 3px solid var(--note-color);
+  background: color-mix(in srgb, var(--note-color) 9%, var(--panel-2));
+  overflow-wrap: anywhere;
+}
+.ut99-note-btns { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; }
+.ut99-notes .link-btn { padding-inline: 0; }
+.ut99-notes [data-ut99-open-help] { margin-left: 4px; }
+.ut99-note-btns .link-btn + .link-btn:not(:hover) { color: var(--txt-dim); }
+.ut99-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line-blue);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.ut99-card h3, .ut99-section {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.ut99-primary, .ut99-secondary {
+  border-radius: 6px;
+  font-weight: 600;
+  min-height: 36px;
+}
+.ut99-primary {
+  min-width: 176px;
+  min-height: 48px;
+  font-size: 16px;
+  background: var(--accent);
+}
+.ut99-primary:hover:not(:disabled) { background: var(--accent-hi); }
+.ut99-secondary {
+  font-weight: 500;
+  background: transparent;
+  color: var(--txt);
+  border: 1px solid var(--line-blue);
+}
+.ut99-secondary:hover:not(:disabled) { border-color: var(--accent-hi); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ut99-secondary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.ut99-import-btns button, .ut99-new-profile { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.ut99-new-profile svg, .ut99-import-btns svg { flex: none; }
+.ut99-setup-grid, .ut99-grid, .ut99-community dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.ut99-setup-grid { grid-template-columns: 1.35fr 1fr; gap: 28px; }
+.ut99-setup-grid > div h3, .ut99-launch h3 { font-size: 20px; margin-bottom: 4px; }
+.ut99-setup p { margin: 8px 0 18px; color: var(--txt-dim); }
+.ut99-setup .ut99-row { margin-top: 12px; gap: 6px 12px; }
+.ut99-setup .ut99-row .src { min-width: 94px; }
+#ut99-options code[title], .ut99-setup code[title] {
+  min-width: 0;
+  max-width: 56%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ut99-setup dl, .ut99-setup dd { margin: 0; }
+.ut99-card dt, .ut99-card dd {
+  font: inherit;
+  color: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  word-break: normal;
+}
+.ut99-sizes dl { display: block; }
+.ut99-sizes { border-left: 1px solid var(--line); padding-left: 24px; }
+.ut99-sizes h3 { margin-bottom: 8px; }
+.ut99-sizes dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.ut99-sizes dd { font-variant-numeric: tabular-nums; text-align: right; }
+.ut99-sizes dl > div:last-child { border-top: 1px solid var(--line); padding-top: 7px; margin: 6px 0; font-weight: 650; }
+.ut99-community {
+  border-block: 1px solid var(--line);
+  margin: 20px 0 16px;
+  padding: 16px 0 20px;
+}
+.ut99-community dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ut99-community dl > div { border-left: 3px solid var(--accent); padding-left: 12px; }
+.ut99-community dt { font-weight: 650; font-size: 17px; }
+.ut99-community dd { color: var(--txt-dim); font-size: 13px; }
+.ut99-install, .ut99-audio { justify-content: space-between; }
+.ut99-install > div { flex: 1; }
+#ut99-panel .game-progress { margin: 14px 0; background: var(--hub-sep); }
+#ut99-cancel:not(:empty) { margin-top: 12px; text-align: right; }
+.ut99-launch { align-items: flex-start; gap: 12px; }
+.ut99-launch > div:first-child { flex: 1 0 160px; }
+.ut99-launch > button { min-height: 48px; }
+#ut99-aimtrainer { text-align: center; max-width: 34%; }
+/* A result holder with nothing in it takes no room; nor does the trainer's
+   place when all it holds is an empty one. */
+.ut99-result:empty, #ut99-aimtrainer:not(:has(> :not(:empty))) { display: none; }
+#ut99-aimtrainer button { min-width: 155px; min-height: 48px; }
+#ut99-aimtrainer .src { margin-top: 4px; font-size: 12px; }
+#ut99-msg, .ut99-blocker { margin-top: 12px; }
+.ut99-health, .ut99-audio, .ut99-fps-limit, .ut99-advanced {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.ut99-health { font-size: 13px; gap: 8px 18px; }
+.ut99-update:empty { display: none; }
+.ut99-update:has(.warn, .src, ul) { flex-basis: 100%; }
+#ut99-panel [data-ut99="check"] { order: 1; margin-left: auto; }
+#ut99-panel [data-ut99="folder"] { order: 1; }
+#ut99-check summary { cursor: pointer; }
+#ut99-check:has(.ut99-recommendations) { flex-basis: 100%; order: 2; }
+.ut99-recommendations { background: color-mix(in srgb, var(--orange) 6%, transparent); padding: 14px; border-radius: 6px; }
+.ut99-recommendations ul { list-style: none; padding: 0; margin: 10px 0; }
+.ut99-recommendations li { padding: 10px 0; border-top: 1px solid var(--hub-sep); }
+.ut99-comparison { display: grid; grid-template-columns: 1fr 16% 16% auto; gap: 12px; align-items: center; }
+.ut99-section { margin: 20px 0 10px; font-size: 17px; }
+.ut99-settings .controls label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--txt);
+}
+.ut99-renderer-guide { margin-top: 8px; font-size: 13px; }
+.ut99-renderer-guide summary { cursor: pointer; color: var(--accent-hi); }
+.ut99-renderer-guide div { margin-top: 8px; color: var(--txt-dim); }
+.ut99-renderer-guide strong { display: block; color: var(--txt); }
+.ut99-settings .controls select { width: 57%; min-height: 36px; }
+#ut99-panel .ut99-fps-open { width: 100%; margin-top: 12px; min-height: 42px; }
+#ut99-panel .ut99-fps-open.ut99-caution {
+  color: var(--txt);
+  border-color: var(--orange);
+  background-color: color-mix(in srgb, #ffce39 17%, var(--panel-2));
+  background-image: linear-gradient(120deg, transparent 25%, #ff90002b 25% 50%, transparent 50% 75%, #ff90002b 75%);
+  background-size: 40px 69.28px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ut99-panel .ut99-caution:enabled:hover { animation: ut99-stripes 2s linear infinite; }
+}
+@keyframes ut99-stripes { to { background-position-x: 40px; } }
+.ut99-fps-edit { margin-top: 12px; gap: 8px; flex-wrap: wrap; }
+.ut99-fps-edit .src { flex-basis: 100%; }
+.ut99-settings .src, .ut99-settings .warn { margin-top: 6px; }
+.ut99-audio { cursor: pointer; }
+#ut99-fps-limit {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+  background: rgba(15, 17, 21, 0.8);
+  color: #e6e6e6;
+  border: 1px solid #2a2d33;
+  border-radius: 4px;
+}
+:root[data-theme="light"] #ut99-fps-limit { background: #ffffff; color: #1a1f2b; border-color: #cdd4df; }
+#ut99-panel input[type="checkbox"] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+.ut99-advanced { margin-top: 22px; }
+.ut99-advanced [data-ut99="advanced"] { background: none; color: var(--txt); font-weight: 600; padding: 4px 0; }
+.ut99-advanced [data-ut99="advanced"]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 12px 1px 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.ut99-advanced [data-ut99="advanced"][aria-expanded="true"]::before { transform: rotate(45deg); }
+#ut99-options {
+  margin-top: 14px;
+  border: 1px solid var(--line-blue);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+#ut99-options details { padding: 0 18px; }
+#ut99-options details + details { border-top: 1px solid var(--line); }
+#ut99-options details[open] { padding-bottom: 18px; }
+#ut99-options summary { cursor: pointer; font-weight: 600; padding-block: 15px; }
+#ut99-options summary span { margin-left: 16px; font-weight: 400; }
+#ut99-options button span { display: block; font-weight: 400; }
+#ut99-options [data-ut99="reset"] { flex: 1 0 185px; }
+#ut99-options .ut99-danger { border-color: currentColor; }
+#ut99-options .src { margin-block: 4px; }
+.ut99-advanced-row { margin-top: 10px; gap: 8px 12px; }
+@container (max-width: 760px) {
+  .ut99-grid, .ut99-setup-grid { grid-template-columns: 1fr; }
+  .ut99-setup-grid { gap: 16px; }
+  .ut99-sizes { border: 0; padding: 0; }
+  .ut99-community dl { grid-template-columns: repeat(2, 1fr); }
+  .ut99-card { padding: 16px; }
+  .ut99-primary, #ut99-aimtrainer button { min-width: 132px; }
+  .ut99-comparison { grid-template-columns: 1fr 1fr auto; }
+  .ut99-comparison > div:first-child { grid-column: 1 / -1; }
+  .ut99-launch > div:first-child { flex-basis: 100%; }
+  .ut99-launch > button { flex: 1; }
+  #ut99-aimtrainer { max-width: 100%; }
+  #ut99-aimtrainer button { min-width: 132px; }
+  #ut99-options summary span { display: block; margin-left: 16px; }
+}
+/* Settings backups: a full-width, compact strip; the list opens below it. */
+#ut99-backups { grid-column: 1 / -1; padding: 14px 20px; }
+#ut99-backups h3 { margin: 0; }
+.ut99-backups-head { gap: 8px 12px; }
+#ut99-backups .ut99-backups-head h3 { margin-right: auto; }
+#ut99-backups .ut99-new-profile { border-color: var(--accent-hi); background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ut99-profile-form { margin-top: 14px; gap: 10px; padding: 14px; background: var(--row-sep); border-radius: 6px; }
+.ut99-profile-form label { flex-basis: 100%; font-weight: 600; }
+.ut99-profile-form input { flex: 1; min-width: 9em; }
+.ut99-profile-form button { min-height: 36px; }
+.ut99-backup-summary { justify-content: space-between; margin-top: 6px; }
+.ut99-backup-help { margin-top: 10px; }
+.ut99-backup-help summary { cursor: pointer; width: fit-content; }
+.ut99-backups-badge {
+  padding: 2px 9px;
+  border: 1px solid var(--line-blue);
+  border-radius: 999px;
+  color: var(--txt-dim);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ut99-backups-badge.ut99-backups-auto {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--txt);
+}
+#ut99-backups > .src, #ut99-backups > .warn { margin-top: 4px; }
+.ut99-backups-last strong { color: var(--txt); font-weight: 600; }
+.ut99-backups-bar { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--row-sep); gap: 6px 10px; font-size: 13px; }
+.ut99-backups-keep { margin-left: auto; color: var(--txt-dim); }
+.ut99-backups-kept-edit { flex-basis: 100%; }
+.ut99-backups-kept-edit .src { margin-top: 4px; }
+.ut99-backups-kept { gap: 8px; }
+.ut99-backups-kept input { width: 5em; }
+#ut99-backups > .ut99-result:not(:empty) { margin-top: 10px; }
+.ut99-backups-table { width: 100%; table-layout: fixed; margin-top: 8px; border-collapse: collapse; font-size: 13px; }
+.ut99-backups-table tbody tr:is(:hover, :focus-within) { background: var(--row-sep); }
+.ut99-backups-table td { padding: 6px 12px 6px 0; vertical-align: middle; }
+.ut99-backups-table tbody tr + tr td { border-top: 1px solid var(--row-sep); }
+.ut99-backups-table .ut99-backups-act { padding-right: 0; }
+.ut99-actions-column { width: 180px; }
+.ut99-build-column { width: 160px; }
+.ut99-backups-when { font-variant-numeric: tabular-nums; }
+.ut99-backups-build { color: var(--txt-dim); }
+.ut99-backups-other {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orange) 16%, transparent);
+  color: var(--txt);
+  font-size: 11px;
+  font-weight: 600;
+}
+#ut99-backups .ut99-backups-other { display: block; width: fit-content; margin: 3px 0 0; }
+.ut99-backup-info, .ut99-backup-actions { display: flex; align-items: center; gap: 8px; }
+.ut99-backup-info > svg { flex: none; color: var(--txt-dim); }
+#ut99-backups > table .ut99-backup-info > svg { color: var(--accent-hi); }
+.ut99-backup-info > div { min-width: 0; }
+.ut99-backup-actions { justify-content: flex-end; gap: 6px; }
+#ut99-backups .ut99-backup-actions > button { min-height: 34px; font-size: 13px; padding: 0 14px; }
+#ut99-backups .ut99-backup-actions .ut99-icon-btn { padding: 0; width: 34px; color: var(--txt-dim); }
+.ut99-icon-btn svg { display: block; margin: auto; }
+.ut99-backup-menu {
+  position: fixed;
+  inset: auto;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+  margin: 4px 0;
+  padding: 5px;
+  border: 1px solid var(--line-blue);
+  border-radius: 8px;
+  background: var(--panel-2);
+  box-shadow: 0 8px 24px #0004;
+}
+#ut99-backups .ut99-backup-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 156px;
+  text-align: left; padding: 10px; font-size: 14px; color: var(--txt); background: transparent;
+}
+#ut99-backups .ut99-backup-menu button:hover:enabled { background: var(--hub-sep); }
+#ut99-backups .ut99-backup-menu [data-lock] { border-top: 1px solid var(--line-blue); }
+.ut99-backup-menu [data-lock] svg { color: var(--orange); }
+.ut99-backup-menu small { display: block; color: var(--txt-dim); margin-top: 2px; }
+.ut99-backups-name { color: var(--txt); font-weight: 700; }
+.ut99-backups-sub { margin-top: 2px; color: var(--txt-dim); font-size: 12px; }
+#ut99-backups .ut99-backups-part { margin: 16px 0 4px; font-size: 15px; font-weight: 600; }
+#ut99-backups .ut99-backups-bar h4 { margin: 0; }
+.ut99-backups-rename { gap: 6px; }
+.ut99-backups-rename input { width: min(100%, 20em); box-sizing: border-box; }
+.ut99-backups-cross .ut99-backups-build { box-shadow: inset 3px 0 0 var(--orange); padding-left: 8px; }
+.ut99-backups-removes { margin-top: 2px; color: var(--txt); font-size: 12px; font-weight: 600; }
+#ut99-backups .ut99-backups-more { margin-top: 8px; }
+.ut99-backups-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@container (max-width: 760px) {
+  #ut99-backups { padding: 14px 16px; }
+  #ut99-backups .ut99-backups-head h3 { flex-basis: 100%; }
+  .ut99-backups-keep { margin-left: 0; }
+  .ut99-backups-table, .ut99-backups-table tbody { display: block; }
+  .ut99-backups-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding-block: 8px;
+  }
+  .ut99-backups-table tbody tr + tr { border-top: 1px solid var(--row-sep); }
+  .ut99-backups-table tbody tr + tr td { border-top: 0; }
+  .ut99-backups-table td { display: block; padding: 0; }
+.ut99-backups-when { grid-column: 1; grid-row: 1; }
+  .ut99-backups-act { grid-column: 2; grid-row: 1 / span 3; align-self: center; width: auto; }
+  .ut99-backups-table .ut99-backups-build { grid-column: 1; padding-left: 25px; }
+}
+@container (max-width: 465px) {
+  .ut99-backups-table .ut99-backups-act { grid-column: 1; grid-row: 3; width: auto; }
+  .ut99-backup-actions { justify-content: flex-start; }
+  .ut99-backups-table tr { grid-template-columns: 1fr; gap: 8px; }
+}

@@ -2850,15 +2850,19 @@ dependencies = [
 name = "netcodeplus-launcher"
 version = "1.9.2"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "discord-rich-presence",
+ "fips205",
  "keyring",
+ "minisign",
  "minisign-verify",
  "ncp-host",
  "ncp-manifest",
  "ncp-net",
  "ncp-planner",
+ "rand_core 0.6.4",
  "semver",
  "serde",
  "serde_json",
@@ -2871,8 +2875,11 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "tempfile",
+ "tracing",
  "windows-sys 0.59.0",
  "x11rb",
+ "zip",
 ]
 
 [[package]]

@@ -138,6 +138,8 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
       - run: npm ci
+      # What the UT99 tab sends its backend (tests/wire).
+      - run: npm run test:wire
       - name: Build AppImage + deb bundles
         run: npm run tauri build -- --bundles appimage,deb
       # linuxdeploy over-bundles libwayland-client.so.0, which is on the
@@ -206,3 +208,33 @@ jobs:
       - uses: Swatinem/rust-cache@5cb072d7354962be830356aa6b146f7612846014 # v2.7.5
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # The UT99 tab is behind the Cargo feature `ut99` and only exists on
+  # Windows, so the job above never compiles it. Lint, test and build it
+  # here, on the same toolchain, without changing what the default job
+  # covers. The build step also runs the frontend build, so the tab's
+  # TypeScript and the release executable are exercised with the feature on.
+  windows-ut99:
+    name: clippy + test + build (windows, ut99 feature)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@5cb072d7354962be830356aa6b146f7612846014 # v2.7.5
+        with:
+          key: ut99
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features --no-fail-fast
+      - run: npm ci
+      - run: npm run test:wire
+      - name: Build the app with the ut99 feature (no installer)
+        run: npm run tauri build -- --features ut99 --no-bundle

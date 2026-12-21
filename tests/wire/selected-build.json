@@ -1,0 +1,13 @@
+{
+  "arch": "windows-amd64",
+  "downloads": {
+    "base": 649633792,
+    "content": 104857600,
+    "preset": 40960,
+    "runtime": 25165824
+  },
+  "sha256": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+  "size_bytes": 31457280,
+  "tag": "v469f-rc7",
+  "weak_frame_limiter": true
+}

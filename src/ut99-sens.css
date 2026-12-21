@@ -1,0 +1,336 @@
+/* UT99 tab, mouse sensitivity card (src/ut99-sens.ts). Scoped to #ut99-mouse.
+   The card frame, its h3 and .ut99-secondary come from the tab's .ut99-card
+   styles; colours come from the theme variables, so light and dark both work. */
+
+#ut99-mouse {
+  min-width: 0;
+  color: var(--txt);
+  /* Narrow rules below follow the card's own width (it may sit in a
+     column of the tab's grid). */
+  container: ut99-mouse / inline-size;
+}
+#ut99-mouse [hidden] {
+  display: none !important;
+}
+#ut99-mouse button {
+  margin-top: 0;
+}
+#ut99-mouse .src {
+  margin: 0;
+  color: var(--txt-dim);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+#ut99-mouse .warn {
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+/* Summary: the turn in cm, then the game's values. */
+#ut99-mouse .ut99-sens-turn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.4rem;
+  margin: 0 0 14px;
+}
+#ut99-mouse .ut99-sens-cm {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+#ut99-mouse .ut99-sens-unit {
+  font-size: 1rem;
+  font-weight: 600;
+}
+#ut99-mouse .ut99-sens-dpi {
+  color: var(--txt-dim);
+  font-size: 0.9rem;
+}
+#ut99-mouse .ut99-sens-none {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+#ut99-mouse .ut99-sens-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+#ut99-mouse .warn + .ut99-sens-stats {
+  margin-top: 10px;
+}
+#ut99-mouse .ut99-sens-stats div {
+  min-width: 0;
+}
+#ut99-mouse .ut99-sens-stats dt {
+  color: var(--txt-dim);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+#ut99-mouse .ut99-sens-stats dd {
+  margin: 2px 0 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+#ut99-mouse .ut99-sens-actions,
+#ut99-mouse .ut99-sens-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* Editor: segmented choice, one way's fields, Apply / Done. */
+#ut99-mouse .ut99-sens-editor {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+#ut99-mouse .ut99-sens-seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#ut99-mouse .ut99-sens-seg [role="tab"] {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--txt-dim);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+#ut99-mouse .ut99-sens-seg [role="tab"]:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--txt);
+}
+#ut99-mouse .ut99-sens-seg [role="tab"][aria-selected="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+#ut99-mouse .ut99-sens-seg [role="tab"]:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 2px;
+}
+
+#ut99-mouse .ut99-sens-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+/* The speeds and the field of view: three boxes in a row. */
+#ut99-mouse .ut99-sens-fields.ut99-sens-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#ut99-mouse .ut99-sens-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+}
+
+/* DPI, then the distance and the game sensitivity framed together with ⇄
+   between them: typing one fills the other. Bottoms line up: the DPI box
+   gets the frame's padding and border below it. */
+#ut99-mouse .ut99-sens-linked {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr);
+  align-items: end;
+}
+#ut99-mouse .ut99-sens-linked > label {
+  padding-bottom: 9px;
+}
+#ut99-mouse .ut99-sens-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+#ut99-mouse .ut99-sens-link-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The height of a box, so the mark sits level with both inputs. */
+  height: calc(0.9rem * 1.25 + 0.8rem + 2px);
+  padding: 0 2px;
+  color: var(--accent-hi);
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+#ut99-mouse .ut99-sens-hint,
+#ut99-mouse .ut99-sens-after:not(:empty) {
+  margin-top: 8px;
+}
+#ut99-mouse .ut99-sens-note {
+  margin-top: 12px;
+}
+
+/* Before / After: what the game has now beside what Apply would write. The
+   After side carries the accent; the line under it keeps every value. */
+#ut99-mouse .ut99-sens-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+#ut99-mouse .ut99-sens-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+#ut99-mouse .ut99-sens-side-after {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+#ut99-mouse .ut99-sens-side-label {
+  color: var(--txt-dim);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+#ut99-mouse .ut99-sens-side-after .ut99-sens-side-label {
+  color: var(--accent-hi);
+}
+#ut99-mouse .ut99-sens-side-val {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#ut99-mouse .ut99-sens-side-sub {
+  color: var(--txt-dim);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#ut99-mouse .ut99-sens-compare-arrow {
+  align-self: center;
+  color: var(--txt-dim);
+  font-size: 1.1rem;
+}
+
+/* The field of view and mouse speeds, folded under a line with their
+   values. */
+#ut99-mouse .ut99-sens-more {
+  margin-top: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#ut99-mouse .ut99-sens-more[open] {
+  padding-bottom: 12px;
+}
+#ut99-mouse .ut99-sens-more summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 10px 0 10px 18px;
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+#ut99-mouse .ut99-sens-more summary::-webkit-details-marker {
+  display: none;
+}
+#ut99-mouse .ut99-sens-more summary::before {
+  content: "▸";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  color: var(--txt-dim);
+  transition: transform 0.15s;
+}
+#ut99-mouse .ut99-sens-more[open] summary::before {
+  transform: rotate(90deg);
+}
+#ut99-mouse .ut99-sens-more summary:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+#ut99-mouse .ut99-sens-more-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+#ut99-mouse .ut99-sens-more-sum {
+  min-width: 0;
+  color: var(--txt-dim);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#ut99-mouse .ut99-sens-more-changed {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orange) 18%, transparent);
+  color: var(--orange-hi);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+#ut99-mouse .ut99-sens-more .ut99-sens-fields {
+  margin-top: 2px;
+}
+
+@container ut99-mouse (max-width: 460px) {
+  #ut99-mouse .ut99-sens-linked,
+  #ut99-mouse .ut99-sens-fields.ut99-sens-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #ut99-mouse .ut99-sens-linked > label {
+    padding-bottom: 0;
+  }
+}
+@container ut99-mouse (max-width: 340px) {
+  #ut99-mouse .ut99-sens-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #ut99-mouse .ut99-sens-pair,
+  #ut99-mouse .ut99-sens-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #ut99-mouse .ut99-sens-link-mark,
+  #ut99-mouse .ut99-sens-compare-arrow {
+    justify-self: center;
+    height: auto;
+    transform: rotate(90deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ut99-mouse .ut99-sens-more summary::before {
+    transition: none;
+  }
+}
+
+#ut99-mouse #ut99-mouse-msg:not(:empty) {
+  margin-top: 12px;
+  font-size: 0.9rem;
+}
+#ut99-mouse #ut99-mouse-msg .ok {
+  margin: 0;
+}

@@ -1,0 +1,236 @@
+{
+  "note": "A restore of a backup of another build, asked from a cold list (PG's settings list for the installed build not read yet: pg_values no_list) and answered once it is read (added). The tab sends what its question said as pgValues; the backend refuses when it would do otherwise, touches nothing, and answers the list as it is now. Read by src-tauri ut99::tests_wire as the commands read and send it.",
+  "command": "ut99_backup_restore",
+  "cold": {
+    "backups": [
+      {
+        "id": "20261210-213000",
+        "at": "2026-12-10T20:30:00Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "import",
+          "source": "C:\\UnrealTournament"
+        },
+        "build": {
+          "tag": "v469f-rc7",
+          "arch": "windows-amd64"
+        },
+        "same_build": false,
+        "keys_recorded": true,
+        "files": [
+          "User.ini"
+        ],
+        "removes": [],
+        "pg_values": "no_list"
+      },
+      {
+        "id": "20261209-180000",
+        "at": "2026-12-09T17:00:00Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "manual"
+        },
+        "build": {
+          "tag": "v469f-rc8",
+          "arch": "windows-amd64"
+        },
+        "same_build": true,
+        "keys_recorded": true,
+        "files": [
+          "User.ini"
+        ],
+        "removes": [],
+        "pg_values": null
+      }
+    ],
+    "step": "20261210-213000"
+  },
+  "loaded": {
+    "backups": [
+      {
+        "id": "20261210-213000",
+        "at": "2026-12-10T20:30:00Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "import",
+          "source": "C:\\UnrealTournament"
+        },
+        "build": {
+          "tag": "v469f-rc7",
+          "arch": "windows-amd64"
+        },
+        "same_build": false,
+        "keys_recorded": true,
+        "files": [
+          "User.ini"
+        ],
+        "removes": [],
+        "pg_values": "added"
+      },
+      {
+        "id": "20261209-180000",
+        "at": "2026-12-09T17:00:00Z",
+        "restored_at": null,
+        "reason": {
+          "kind": "manual"
+        },
+        "build": {
+          "tag": "v469f-rc8",
+          "arch": "windows-amd64"
+        },
+        "same_build": true,
+        "keys_recorded": true,
+        "files": [
+          "User.ini"
+        ],
+        "removes": [],
+        "pg_values": null
+      }
+    ],
+    "step": "20261210-213000"
+  },
+  "refusal": {
+    "message": "What this restore does with settings that are new in this build changed since the launcher asked, so nothing was restored. Click Restore again to see what it does now.",
+    "backup": null,
+    "restored": [],
+    "left": [],
+    "pg_values_changed": true,
+    "list": {
+      "backups": [
+        {
+          "id": "20261210-213000",
+          "at": "2026-12-10T20:30:00Z",
+          "restored_at": null,
+          "reason": {
+            "kind": "import",
+            "source": "C:\\UnrealTournament"
+          },
+          "build": {
+            "tag": "v469f-rc7",
+            "arch": "windows-amd64"
+          },
+          "same_build": false,
+          "keys_recorded": true,
+          "files": [
+            "User.ini"
+          ],
+          "removes": [],
+          "pg_values": "added"
+        },
+        {
+          "id": "20261209-180000",
+          "at": "2026-12-09T17:00:00Z",
+          "restored_at": null,
+          "reason": {
+            "kind": "manual"
+          },
+          "build": {
+            "tag": "v469f-rc8",
+            "arch": "windows-amd64"
+          },
+          "same_build": true,
+          "keys_recorded": true,
+          "files": [
+            "User.ini"
+          ],
+          "removes": [],
+          "pg_values": null
+        }
+      ],
+      "step": "20261210-213000"
+    }
+  },
+  "requests": {
+    "cold_restore": {
+      "id": "20261210-213000",
+      "backup": true,
+      "undo": false,
+      "removes": [],
+      "pgValues": "no_list"
+    },
+    "cold_undo": {
+      "id": "20261210-213000",
+      "backup": true,
+      "undo": true,
+      "removes": [],
+      "pgValues": "no_list"
+    },
+    "loaded_restore": {
+      "id": "20261210-213000",
+      "backup": true,
+      "undo": false,
+      "removes": [],
+      "pgValues": "added"
+    },
+    "loaded_undo": {
+      "id": "20261210-213000",
+      "backup": true,
+      "undo": true,
+      "removes": [],
+      "pgValues": "added"
+    },
+    "same_build": {
+      "id": "20261209-180000",
+      "backup": true,
+      "undo": false,
+      "removes": []
+    }
+  },
+  "import": {
+    "note": "An import written in full whose status read afterwards failed (status null, status_warning), and the list as read on the retry: a later backup was made meanwhile.",
+    "done": {
+      "status": null,
+      "status_warning": "The import is done, but the launcher couldn't check the game afterwards (the launcher's state couldn't be read).",
+      "backup": "20261221-110000",
+      "backup_at": "2026-12-21T10:00:00Z",
+      "pruned": [],
+      "notes": [],
+      "settings": 12,
+      "lines": []
+    },
+    "later": {
+      "backups": [
+        {
+          "id": "20261221-113000",
+          "at": "2026-12-21T10:30:00Z",
+          "restored_at": null,
+          "reason": {
+            "kind": "manual"
+          },
+          "build": {
+            "tag": "v469f-rc8",
+            "arch": "windows-amd64"
+          },
+          "same_build": true,
+          "keys_recorded": true,
+          "files": [
+            "User.ini"
+          ],
+          "removes": [],
+          "pg_values": null
+        },
+        {
+          "id": "20261221-110000",
+          "at": "2026-12-21T10:00:00Z",
+          "restored_at": null,
+          "reason": {
+            "kind": "import",
+            "source": "C:\\UT"
+          },
+          "build": {
+            "tag": "v469f-rc8",
+            "arch": "windows-amd64"
+          },
+          "same_build": true,
+          "keys_recorded": true,
+          "files": [
+            "User.ini"
+          ],
+          "removes": [],
+          "pg_values": null
+        }
+      ],
+      "step": "20261221-110000"
+    }
+  }
+}
