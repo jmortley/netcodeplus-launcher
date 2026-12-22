@@ -38,6 +38,7 @@ pub mod plugin_install;
 pub mod repair;
 #[cfg(feature = "ut99")]
 pub mod sens;
+pub mod servers_seen;
 pub mod shadow;
 pub mod shortcut;
 pub mod state;
