@@ -35,7 +35,13 @@
 // right, their distance is shown too. When a setting the turn formula does
 // not model is on (mouse smoothing, acceleration), every distance says
 // "about" and the summary says why. While something typed is not applied,
-// Done reads Cancel and puts every box back to what is saved.
+// Done reads Cancel and puts every box back to what is saved. The field of
+// view box holds the number the game's video menu shows: the angle on
+// screen in Stretch, the 4:3 angle in Hor+ (with the angle on screen
+// beside it). The editor's "Field of view mode" switches between the two;
+// with the box not typed in, a switch keeps the picture (the box then shows
+// the number that draws it), and switching back shows the saved number
+// again.
 
 import { invoke } from "./ut99-log";
 import { flashResult, resultHtml, showResult, startUt99Action } from "./ut99-result";
@@ -43,10 +49,12 @@ import {
   applyCall,
   COMMANDS,
   dpiOf,
+  fovBox,
   mouseRequest,
   nowChanged,
   previewWanted,
   type Command,
+  type FovMode,
   type Ut99MouseBasis,
   type Way,
 } from "./ut99-sens-wire";
@@ -59,10 +67,27 @@ interface Ut99MouseLook {
   cm360: number | null;
 }
 
+// Mirrors ncp_host ut99::mouse::Screen: the size of the picture the game
+// opens with; `from_desktop` when it is the desktop's (a borderless window).
+interface Ut99Screen {
+  width: number;
+  height: number;
+  from_desktop: boolean;
+}
+
 // Mirrors src-tauri ut99::mouse::Ut99MouseNow.
 interface Ut99MouseNow {
   sensitivity: number | null;
+  // The angle on screen, which the turn uses.
   fov: number;
+  mode: FovMode;
+  // The number the game's video menu shows: the angle in Stretch, the 4:3
+  // angle in Hor+.
+  menu_fov: number;
+  // The number after a switch of mode that keeps the picture; null when the
+  // screen size is not known.
+  flip_fov: number | null;
+  screen: Ut99Screen | null;
   cm360: number | null;
   dpi: number | null;
   speed: number;
@@ -94,6 +119,8 @@ interface Ut99MousePreview {
     cm360: number | null;
     dpi: number | null;
     fov: number;
+    mode: FovMode;
+    menu_fov: number;
     speed: number;
     look: Ut99MouseLook | null;
     unchanged: boolean;
@@ -135,6 +162,14 @@ const mouse = {
   fovTyped: false,
   turnSpeedTyped: false,
   lookSpeedTyped: false,
+  // The field of view mode the editor shows (the file's until the player
+  // switches it; null before the first reading), and whether it differs
+  // from the file's because the player switched it.
+  fovMode: null as FovMode | null,
+  fovModeTyped: false,
+  // The angle on screen of the newest preview, for the line under the field
+  // of view mode; null when none answered.
+  drawn: null as number | null,
   // A change from this window is running.
   busy: false,
   // A read of the game's values is on its way (or waits for typing in the
@@ -265,10 +300,12 @@ export function initUt99Mouse(): void {
       drawMouseParts();
       afterTyping("ut4", () => void preview("ut4"));
     }
-    if (t?.id === "ut99-fov" || t?.id === "ut99-speed-x" || t?.id === "ut99-speed-y") {
+    if (t?.id === "ut99-fov" || t?.id === "ut99-speed-x" || t?.id === "ut99-speed-y" || t?.id === "ut99-fov-mode") {
       if (t.id === "ut99-fov") {
         mouse.fov = t.value;
         mouse.fovTyped = true;
+      } else if (t.id === "ut99-fov-mode") {
+        switchMode(t.value === "hor_plus" ? "hor_plus" : "stretch");
       } else if (t.id === "ut99-speed-x") {
         mouse.turnSpeed = t.value;
         mouse.turnSpeedTyped = true;
@@ -338,6 +375,20 @@ export function initUt99Mouse(): void {
   });
 }
 
+// Show the editor in field of view mode `mode`. A field of view box the
+// player did not type in shows the number that keeps the picture (or the
+// file's number again, back in its mode); a typed one stays.
+function switchMode(mode: FovMode): void {
+  const now = mouse.status?.now ?? null;
+  mouse.fovMode = mode;
+  mouse.fovModeTyped = now !== null && mode !== now.mode;
+  mouse.drawn = null;
+  if (!mouse.fovTyped && now) {
+    mouse.fov = fovBox(now, mode);
+    setBox("ut99-fov", mouse.fov);
+  }
+}
+
 // Open the editor on `way`, read the game's values again (the player may
 // have changed them in the game since they were shown) and move focus to
 // its first empty field (else its first field).
@@ -377,6 +428,7 @@ function hasEdits(): boolean {
   return (
     mouse.last !== null ||
     mouse.fovTyped ||
+    mouse.fovModeTyped ||
     mouse.turnSpeedTyped ||
     mouse.lookSpeedTyped ||
     (mouse.dpiTyped && mouse.dpi.trim() !== savedDpi) ||
@@ -399,6 +451,8 @@ function cancelEdits(): void {
   mouse.fovTyped = false;
   mouse.turnSpeedTyped = false;
   mouse.lookSpeedTyped = false;
+  mouse.fovModeTyped = false;
+  mouse.fovMode = null;
   const s = mouse.status;
   const restore: [string, string, (v: string) => void][] = [
     ["ut99-dpi", s?.dpi != null ? String(s.dpi) : "", (v) => (mouse.dpi = v)],
@@ -462,6 +516,7 @@ export function resetUt99Mouse(): void {
   if (mouse.last !== "cm") mouse.cmExact = null;
   clear(mouse.last !== "sens", "ut99-game-sens", (v) => (mouse.gameSens = v));
   clear(!mouse.fovTyped, "ut99-fov", (v) => (mouse.fov = v));
+  if (!mouse.fovModeTyped) mouse.fovMode = null;
   clear(!mouse.turnSpeedTyped, "ut99-speed-x", (v) => (mouse.turnSpeed = v));
   clear(!mouse.lookSpeedTyped, "ut99-speed-y", (v) => (mouse.lookSpeed = v));
   drawMouseParts();
@@ -507,6 +562,10 @@ function keep(s: Ut99MouseStatus): void {
     setBox("ut99-dpi", mouse.dpi);
   }
   const now = s.now;
+  // Until the player switches it, the editor shows the file's mode.
+  if (!mouse.fovModeTyped) mouse.fovMode = now?.mode ?? null;
+  const select = document.getElementById("ut99-fov-mode") as HTMLSelectElement | null;
+  if (select && mouse.fovMode !== null && select.value !== mouse.fovMode) select.value = mouse.fovMode;
   // Until the distance or Game sensitivity box is typed in, the distance
   // sent is the game's own turn, exact.
   const exact = now?.cm360 ?? null;
@@ -514,7 +573,7 @@ function keep(s: Ut99MouseStatus): void {
   if (mouse.last === null) mouse.cmExact = exact;
   // A box the player did not type in takes the file's value.
   const fileBoxes: [boolean, string, string, (v: string) => void, string][] = [
-    [mouse.fovTyped, mouse.fov, now ? String(now.fov) : "", (v) => (mouse.fov = v), "ut99-fov"],
+    [mouse.fovTyped, mouse.fov, now ? fovBox(now, mouse.fovMode ?? now.mode) : "", (v) => (mouse.fov = v), "ut99-fov"],
     [mouse.turnSpeedTyped, mouse.turnSpeed, now ? String(now.speed) : "", (v) => (mouse.turnSpeed = v), "ut99-speed-x"],
     [
       mouse.lookSpeedTyped,
@@ -576,6 +635,7 @@ async function preview(way: Way): Promise<void> {
   if (mine !== previewGen[way]) return;
   mouse.after[way] = line;
   const after = answer?.after ?? null;
+  if (after) mouse.drawn = after.fov;
   if (way === "cm" && sendsSens) {
     mouse.cmExact = after?.cm360 ?? null;
     mouse.cm = mouse.cmExact !== null ? mouse.cmExact.toFixed(2) : "";
@@ -654,7 +714,13 @@ function afterHtml(command: Command, p: Ut99MousePreview): string {
       : "";
     const match = command === "ut4" ? `Matches ${a.approximate ? "approximately " : ""}your UT4 turn. ` : "";
     const hint = command === "game" && a.dpi === null ? " Enter your DPI to see cm / 360°." : "";
-    text = `${turn}${match}Mouse speed ${a.speed} · Field of view ${a.fov}°${hint}`;
+    const fov =
+      a.mode === "hor_plus"
+        ? `Field of view ${a.menu_fov} (Hor+, ${a.fov.toFixed(1)}° on screen)`
+        : now && now.mode !== a.mode
+          ? `Field of view ${Number(a.fov.toFixed(2))}° (Stretch)`
+          : `Field of view ${a.fov}°`;
+    text = `${turn}${match}Mouse speed ${a.speed} · ${fov}${hint}`;
   }
   return `${a.unchanged ? "" : compareHtml(a)}<div class="src">${escape(text)}</div>${
     a.unchanged ? "" : lookHtml(a.look, a.approximate)
@@ -704,25 +770,70 @@ function nowHtml(): string {
   const why = now.inexact.map((w) => `<div class="src">${escape(w)}</div>`).join("");
   return `${turn}${why}${statsHtml([
     ["Sensitivity", now.sensitivity === null ? "Not set" : String(now.sensitivity)],
-    ["Field of view", String(now.fov)],
+    ["Field of view", fovText(now)],
     ["Mouse speed left/right", String(now.speed)],
     ["Up/down", upDownText(now, approximate)],
   ])}`;
 }
 
+// "2560 x 1440 screen", or "2560 x 1440 desktop" when the size is the
+// desktop's.
+function screenText(s: Ut99Screen): string {
+  return `${s.width} x ${s.height} ${s.from_desktop ? "desktop" : "screen"}`;
+}
+
+// The summary's field of view: the number in Stretch; in Hor+ the 4:3
+// number with the mode and the angle on screen, as far as it is known.
+function fovText(now: Ut99MouseNow): string {
+  if (now.mode === "stretch") return String(now.fov);
+  return now.screen
+    ? `${now.menu_fov} (Hor+, ${now.fov.toFixed(1)}° on your ${screenText(now.screen)})`
+    : `${now.menu_fov} (Hor+)`;
+}
+
+// The line under the field of view mode: in Hor+ what the box holds and
+// the angle on screen; after a switch with the box not typed in, that the
+// picture is kept, or, without a screen size, that the number must be
+// typed (Apply refuses the switch alone then).
+function fovNoteHtml(): string {
+  const now = mouse.status?.now ?? null;
+  if (!now || mouse.fovMode === null) return "";
+  const lines: string[] = [];
+  const switchedUntyped = mouse.fovModeTyped && !mouse.fovTyped;
+  if (mouse.fovMode === "hor_plus") {
+    lines.push("In Hor+ this box holds the 4:3 field of view, as the game's video menu shows it.");
+    const onScreen = !mouse.fovTyped ? now.fov : mouse.drawn;
+    if (now.screen && onScreen !== null)
+      lines.push(`On your ${screenText(now.screen)} you see ${onScreen.toFixed(1)}°.`);
+    else if (!now.screen && !switchedUntyped)
+      lines.push("The game works out how wide that is on your screen when it starts.");
+  }
+  if (switchedUntyped)
+    lines.push(
+      now.screen
+        ? "Your view stays the same; only the way the game stores it changes."
+        : `The launcher can't tell your screen size, so it can't keep your view the same. Type the field of view you want in ${
+            mouse.fovMode === "hor_plus" ? "Hor+" : "Stretch"
+          }.`,
+    );
+  return lines.map((l) => escape(l)).join(" ");
+}
+
 // The line on the folded field of view and mouse speeds: the values the
-// boxes hold (the game's, or what was typed), and "changed" when typed.
+// boxes hold (the game's, or what was typed), "Hor+" in that mode, and
+// "changed" when typed or switched.
 function moreSummaryHtml(): string {
   const fov = mouse.fov.trim();
   const speed = mouse.turnSpeed.trim();
   const look = mouse.lookSpeed.trim();
+  const mode = mouse.fovMode === "hor_plus" ? " (Hor+)" : mouse.fovModeTyped ? " (Stretch)" : "";
   const parts = [
-    fov !== "" ? `Field of view ${fov}` : "",
+    fov !== "" ? `Field of view ${fov}${mode}` : "",
     speed !== "" ? `mouse speed ${speed}` : "",
     look !== "" ? `up/down ${look}` : !mouse.lookSpeedTyped && speed !== "" ? "up/down same as left/right" : "",
   ].filter((p) => p !== "");
   const text = parts.join(", ");
-  const changed = mouse.fovTyped || mouse.turnSpeedTyped || mouse.lookSpeedTyped;
+  const changed = mouse.fovTyped || mouse.fovModeTyped || mouse.turnSpeedTyped || mouse.lookSpeedTyped;
   return `${escape(text.charAt(0).toUpperCase() + text.slice(1))}${
     changed ? `<span class="ut99-sens-more-changed">changed</span>` : ""
   }`;
@@ -780,8 +891,19 @@ export function mouseHtml(disabled: boolean): string {
           <div class="controls ut99-sens-fields ut99-sens-three">
             ${box("Mouse speed left/right", "ut99-speed-x", `min="0.001" max="1000" step="0.1"`, mouse.turnSpeed)}
             ${box("Mouse speed up/down", "ut99-speed-y", `min="-1000" max="1000" step="0.1"`, mouse.lookSpeed)}
-            ${box("Field of view", "ut99-fov", `min="80" max="130" step="1"`, mouse.fov)}
+            ${box("Field of view", "ut99-fov", fovAttrs(), mouse.fov)}
           </div>
+          <div class="controls ut99-sens-fields">
+            <label>Field of view mode<select id="ut99-fov-mode"${dis}>${(
+              [
+                ["stretch", "Stretch (default)"],
+                ["hor_plus", "Hor+"],
+              ] as const
+            )
+              .map(([v, label]) => `<option value="${v}"${mouse.fovMode === v ? " selected" : ""}>${label}</option>`)
+              .join("")}</select></label>
+          </div>
+          <div id="ut99-fov-note" class="src ut99-sens-note">${fovNoteHtml()}</div>
           <div class="src ut99-sens-note">Apply sets the sensitivity together with this field of view and these mouse speeds. Boxes you leave as they are keep the game's values. A negative up/down speed turns up and down the other way.</div>
         </details>
         <div class="ut99-sens-buttons">
@@ -805,6 +927,7 @@ function drawMouseParts(): void {
     ["ut99-mouse-after-ut4", mouse.after.ut4],
     ["ut99-mouse-error", mouse.readError],
     ["ut99-mouse-more-sum", moreSummaryHtml()],
+    ["ut99-fov-note", fovNoteHtml()],
   ];
   parts.forEach(([id, html]) => {
     const el = document.getElementById(id);
@@ -815,8 +938,20 @@ function drawMouseParts(): void {
   if (done && done.textContent !== label) done.textContent = label;
   const off = mouse.busy || mouse.tabBusy;
   document
-    .querySelectorAll<HTMLInputElement | HTMLButtonElement>("#ut99-mouse input, #ut99-mouse [data-ut99-mouse]")
+    .querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
+      "#ut99-mouse input, #ut99-mouse select, #ut99-mouse [data-ut99-mouse]",
+    )
     .forEach((el) => (el.disabled = off || (el.dataset.ut99Mouse === "apply" && mouse.refreshing)));
+  // The field of view box takes what the game takes in the editor's mode.
+  const fovBoxEl = document.getElementById("ut99-fov") as HTMLInputElement | null;
+  if (fovBoxEl) fovBoxEl.min = mouse.fovMode === "hor_plus" ? "1" : "80";
+}
+
+// The field of view box's limits: Stretch 80 to 130 (the angle on screen);
+// Hor+ up to 130 (the 4:3 angle, which may be under 80 on a wide screen;
+// the backend checks the angle on screen).
+function fovAttrs(): string {
+  return `min="${mouse.fovMode === "hor_plus" ? 1 : 80}" max="130" step="1"`;
 }
 
 // Send `way`'s Apply. A change that went through hides both After lines
@@ -843,6 +978,7 @@ async function change(way: Way): Promise<void> {
     const c = await invoke<Ut99MouseChange>(call.command, call.args);
     mouse.last = null;
     mouse.fovTyped = false;
+    mouse.fovModeTyped = false;
     mouse.turnSpeedTyped = false;
     mouse.lookSpeedTyped = false;
     if (way === "ut4") mouse.ut4Kept = { sensitivity: mouse.ut4Sensitivity, fov: mouse.ut4Fov };

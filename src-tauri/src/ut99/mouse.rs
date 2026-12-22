@@ -4,17 +4,24 @@
 //! typed as it is, at the field of view and the two mouse speeds the file
 //! holds or ones the player types.
 //!
-//! Everything the turn depends on (sensitivity, field of view, the `MouseX`
-//! and `MouseY` speeds) is read from the installed `User.ini` on every call
-//! ([`Ut99Mouse::load`]), never remembered: players change them in the game.
-//! Only the DPI is remembered, as `mouse_dpi` of the UT99 state.
+//! Everything the turn depends on (sensitivity, field of view and its mode,
+//! the screen size Hor+ widens for, the `MouseX` and `MouseY` speeds) is
+//! read from the installed `User.ini` and `UnrealTournament.ini` on every
+//! call ([`Ut99Mouse::read`]), never remembered: players change them in the
+//! game. Only the DPI is remembered, as `mouse_dpi` of the UT99 state.
 //!
-//! A write changes the `MouseSensitivity` line, with a new field of view
-//! the three field of view lines ([`fov_edits`]), and with a new mouse speed
-//! the number of that speed's `Speed=` ([`speed_edit`]), all in the same
-//! write, through [`tune::apply`], with the install slot held (no install,
-//! update, reset or Play meanwhile) and only while the game is closed: it
-//! saves its settings when it closes and would undo the change.
+//! The field of view box holds the number the game's video menu shows: the
+//! angle drawn in Stretch, the 4:3 angle in Hor+. The turn uses the angle
+//! drawn. A switch of mode with the box left as shown keeps the picture
+//! ([`Ut99Mouse::with_fov`]), so the turn and sensitivity stay.
+//!
+//! A write changes the `MouseSensitivity` line, with a new field of view or
+//! mode the field of view lines ([`Ut99Mouse::fov_edits_to`]), and with a
+//! new mouse speed the number of that speed's `Speed=` ([`speed_edit`]),
+//! all in the same write, through [`tune::apply`], with the install slot
+//! held (no install, update, reset or Play meanwhile) and only while the
+//! game is closed: it saves its settings when it closes and would undo the
+//! change.
 //!
 //! The cm/360 and UT4 ways work the sensitivity out for the left and right
 //! speed; up and down then turn as their own speed gives.
@@ -28,8 +35,9 @@
 //! mouse speed is sent only when the player typed one ([`Ut99MouseShared`]).
 //!
 //! When a setting the cm/360 formula does not model is on (mouse smoothing,
-//! acceleration, the desktop's pointer: [`inexact`]), every cm/360 the row
-//! gives is called approximate, with the reasons.
+//! acceleration, the desktop's pointer, Hor+ without a screen size:
+//! [`inexact_in`]), every cm/360 the row gives is called approximate, with
+//! the reasons.
 //!
 //! UT4 keeps its sensitivity and field of view in a binary profile
 //! (`user_profile_*.local`, synced with the player's account) that the
@@ -42,8 +50,8 @@ use ncp_host::sens;
 use ncp_host::ut99::boundary::{self, Ownership};
 use ncp_host::ut99::ini::IniDoc;
 use ncp_host::ut99::mouse::{
-    fov_edits, fov_text, inexact, sensitivity_edit, speed_edit, speed_text, turn_speed, Inexact,
-    MouseAxis, Ut99Mouse,
+    desktop, fov_taken, fov_text, game_ini, inexact_in, sensitivity_edit, speed_edit, speed_text,
+    turn_speed, FovMode, Inexact, MouseAxis, Screen, Ut99Mouse, MAX_FOV, MIN_DRAWN_FOV,
 };
 use ncp_host::ut99::owner;
 use ncp_host::ut99::preset::SettingsFile;
@@ -73,22 +81,109 @@ const UT4_SENSITIVITY: RangeInclusive<f64> = 0.05..=10.0;
 /// (`FOV_CONFIG_MIN`, `FOV_CONFIG_MAX`).
 const UT4_FOV: RangeInclusive<f64> = 80.0..=120.0;
 
-/// The UT99 field of view the row takes: what the game's `fov` command
-/// accepts on a server that sets no limits of its own
-/// (`PlayerPawn.SetDesiredFOV` in patch 469f: under 80 only offline or with
-/// the server's leave, and clamped to `MaxFOV`, which is at least 130).
-const UT99_FOV: RangeInclusive<f64> = 80.0..=130.0;
+/// The UT99 field of view the row takes in Stretch, where the number is the
+/// angle drawn: what the game takes online ([`fov_taken`]; 469f
+/// `PlayerPawn.ApplyNarrowFOV`: under 80 only offline or with the server's
+/// leave, and clamped to `MaxFOV`, which is at least 130). In Hor+ the same
+/// rule holds for the angle drawn and the 4:3 number ([`fov_refusal`]).
+const UT99_FOV: RangeInclusive<f64> = MIN_DRAWN_FOV..=MAX_FOV;
 
-/// Refuse a typed UT99 field of view the row does not take; `None` keeps the
-/// file's.
-fn check_fov(fov: Option<f64>) -> Result<(), String> {
-    match fov {
-        Some(f) if !UT99_FOV.contains(&f) => Err(format!(
-            "Type your field of view, from {} to {}.",
+/// Refuse a typed UT99 field of view the row does not take in `mode` before
+/// the file is read; `None` keeps the file's. In Stretch the whole rule; in
+/// Hor+ only the most the number may be (how wide it draws needs the
+/// screen size, [`fov_refusal`]); with no mode sent, all of it waits for
+/// the file.
+fn check_fov(fov: Option<f64>, mode: Option<FovMode>) -> Result<(), String> {
+    match (fov, mode) {
+        (Some(f), Some(FovMode::Stretch)) if !UT99_FOV.contains(&f) => Err(stretch_range()),
+        (Some(f), Some(FovMode::HorPlus)) if !(f.is_finite() && f <= MAX_FOV) => {
+            Err(hor_plus_most())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The refusal of a typed Stretch field of view.
+fn stretch_range() -> String {
+    format!(
+        "Type your field of view, from {} to {}.",
+        UT99_FOV.start(),
+        UT99_FOV.end()
+    )
+}
+
+/// The refusal of a Hor+ number over [`MAX_FOV`].
+fn hor_plus_most() -> String {
+    format!("In Hor+, type a field of view up to {MAX_FOV}.")
+}
+
+/// The mode's name as the game's video menu shows it
+/// (`UMenuVideoClientWindow`, 469f SDK 275-276), without "(default)".
+fn mode_name(mode: FovMode) -> &'static str {
+    match mode {
+        FovMode::Stretch => "Stretch",
+        FovMode::HorPlus => "Hor+",
+    }
+}
+
+/// The other field of view mode.
+fn other_mode(mode: FovMode) -> FovMode {
+    match mode {
+        FovMode::Stretch => FovMode::HorPlus,
+        FovMode::HorPlus => FovMode::Stretch,
+    }
+}
+
+/// A field of view as the row shows one it worked out: two decimals at
+/// most, without trailing zeros (`89.73`, `106`).
+fn angle_text(fov: f64) -> String {
+    let text = format!("{fov:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// "2560 x 1440 screen", or "2560 x 1440 desktop" when the size is the
+/// desktop's (a borderless window).
+fn screen_words(s: Screen) -> String {
+    let what = if s.from_desktop { "desktop" } else { "screen" };
+    format!("{} x {} {what}", s.width, s.height)
+}
+
+/// The refusal of a switch to `mode` with the field of view box left as
+/// shown when the screen size is not known: keeping the number would change
+/// the view.
+fn switch_needs_number(mode: FovMode) -> String {
+    format!(
+        "The launcher can't tell your screen size, so it can't keep your view the same. Type the field of view you want in {}.",
+        mode_name(mode)
+    )
+}
+
+/// Why the game would not take the field of view of `at` online, for the
+/// player; `typed` when the player typed the number (else it came from a
+/// switch of mode that keeps the picture).
+fn fov_refusal(at: &Ut99Mouse, typed: bool) -> String {
+    match (at.mode, at.screen) {
+        (FovMode::Stretch, _) if typed => stretch_range(),
+        (FovMode::Stretch, _) => format!(
+            "Your view in Stretch would be {}, which the game doesn't take. Type a field of view from {} to {}.",
+            angle_text(at.menu_fov),
             UT99_FOV.start(),
             UT99_FOV.end()
-        )),
-        _ => Ok(()),
+        ),
+        (FovMode::HorPlus, _) if !(at.menu_fov.is_finite() && at.menu_fov <= MAX_FOV) => {
+            hor_plus_most()
+        }
+        (FovMode::HorPlus, Some(s)) => format!(
+            "In Hor+, {} shows {:.1}° on your {}, and the game takes at least {MIN_DRAWN_FOV}°. Type a larger field of view.",
+            angle_text(at.menu_fov),
+            at.fov,
+            screen_words(s)
+        ),
+        (FovMode::HorPlus, None) => format!(
+            "Your UnrealTournament.ini doesn't say your screen size, so in Hor+ type a field of view from {} to {}.",
+            UT99_FOV.start(),
+            UT99_FOV.end()
+        ),
     }
 }
 
@@ -106,20 +201,24 @@ const SPEED: RangeInclusive<f64> = 0.001..=1000.0;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ut99MouseShared {
-    /// The field of view.
+    /// The number in the field of view box: the angle drawn in Stretch, the
+    /// 4:3 angle in Hor+ (as the game's video menu shows it).
     pub fov: Option<f64>,
     /// The left and right mouse speed (`MouseX`'s `Speed=`).
     pub turn_speed: Option<f64>,
     /// The up and down mouse speed (`MouseY`'s `Speed=`); a negative one
     /// inverts up and down.
     pub look_speed: Option<f64>,
+    /// The field of view mode the editor shows (the file's unless the
+    /// player switched it); `None` keeps the file's.
+    pub mode: Option<FovMode>,
 }
 
 impl Ut99MouseShared {
     /// Refuse what the row does not take: left and right only positive, up
     /// and down either way, never zero or not a number.
     fn check(self) -> Result<Self, String> {
-        check_fov(self.fov)?;
+        check_fov(self.fov, self.mode)?;
         match (self.turn_speed, self.look_speed) {
             (Some(v), _) if !SPEED.contains(&v) => Err(format!(
                 "Type your mouse speed left/right, from {} to {}.",
@@ -172,14 +271,18 @@ impl Ut99MouseBasis {
 }
 
 /// The mouse values of `m` that the row's boxes are filled from, exactly:
-/// the field of view to the six decimals the game keeps, the rest as read.
+/// the field of view to the six decimals the game keeps, the rest as read,
+/// with the mode and the screen size the field of view box follows.
 fn values_text(m: &Ut99Mouse) -> String {
     format!(
-        "{:?}|{}|{:?}|{:?}",
+        "{:?}|{}|{:?}|{:?}|{:?}|{}|{:?}",
         m.sensitivity,
         fov_text(m.fov),
         m.turn_speed,
-        m.look_speed
+        m.look_speed,
+        m.mode,
+        fov_text(m.menu_fov),
+        m.screen
     )
 }
 
@@ -206,8 +309,20 @@ pub struct Ut99MouseStatus {
 pub struct Ut99MouseNow {
     /// `MouseSensitivity`; `None` when the file has none yet.
     pub sensitivity: Option<f64>,
-    /// The field of view the mouse scaling uses.
+    /// The field of view the mouse scaling uses: the angle drawn.
     pub fov: f64,
+    /// The field of view mode.
+    pub mode: FovMode,
+    /// The number the field of view box shows, as the game's video menu
+    /// does: the angle drawn in Stretch, the 4:3 angle in Hor+.
+    pub menu_fov: f64,
+    /// The number the field of view box shows after a switch to the other
+    /// mode that keeps the picture; `None` when the screen size is not
+    /// known, so the switch keeps the number.
+    pub flip_fov: Option<f64>,
+    /// The size of the picture the game opens with; `None` when
+    /// `UnrealTournament.ini` does not say it.
+    pub screen: Option<Screen>,
     /// cm/360 at `dpi`; `None` without a DPI or a sensitivity.
     pub cm360: Option<f64>,
     /// The DPI `cm360` is for: the one asked about, else the remembered one.
@@ -319,8 +434,12 @@ impl Target {
                 or_none(dpi.map(f64::from))
             ),
         };
+        // The mode only when one was sent.
+        let mode = shared
+            .mode
+            .map_or_else(String::new, |m| format!(" fov_mode={}", mode_name(m)));
         format!(
-            "{way} fov={} speed_left_right={} speed_up_down={}",
+            "{way} fov={} speed_left_right={} speed_up_down={}{mode}",
             or_none(shared.fov),
             or_none(shared.turn_speed),
             or_none(shared.look_speed)
@@ -427,19 +546,24 @@ fn mouse_status(state_file: &Path, dpi: Option<u32>) -> Result<Ut99MouseStatus, 
         }
     };
     status.speed = turn_speed(&doc).ok();
-    match Ut99Mouse::read(&doc) {
+    let game = game_ini(&system);
+    match Ut99Mouse::read(&doc, game.as_ref(), desktop) {
         Err(e) => status.problem = Some(e.to_string()),
         Ok(m) => {
             let dpi = dpi.filter(|d| DPI.contains(d)).or(remembered);
             status.now = Some(Ut99MouseNow {
                 sensitivity: m.sensitivity,
                 fov: m.fov,
+                mode: m.mode,
+                menu_fov: m.menu_fov,
+                flip_fov: m.menu_fov_in(other_mode(m.mode)),
+                screen: m.screen,
                 cm360: dpi.and_then(|d| m.cm360(f64::from(d)).ok().flatten()),
                 dpi,
                 speed: m.turn_speed,
                 look_speed: m.look_speed,
                 look: Ut99MouseLook::of(&m, dpi),
-                inexact: inexact(&system, &doc)
+                inexact: inexact_in(&doc, game.as_ref(), m.mode, m.screen)
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
@@ -472,8 +596,9 @@ struct Plan {
     target: Target,
     /// The file's values now.
     now: Ut99Mouse,
-    /// The file's values with the field of view and mouse speeds to write
-    /// (the file's own where none was typed), speeds as they read back.
+    /// The file's values with the field of view mode, field of view and
+    /// mouse speeds to write (the file's own where none was typed), speeds
+    /// as they read back.
     at: Ut99Mouse,
     /// The sensitivity to write.
     new: f64,
@@ -484,16 +609,25 @@ struct Plan {
 }
 
 impl Plan {
-    /// Read `User.ini` (and, for [`inexact`], `UnrealTournament.ini`) in
-    /// `system` and work out the sensitivity for `target` at the field of
-    /// view and mouse speeds of `shared` (else the file's), both already
-    /// checked. The sensitivity follows the left and right speed.
+    /// Read `User.ini` (and `UnrealTournament.ini`, for the screen size and
+    /// [`inexact_in`]) in `system` and work out the sensitivity for `target`
+    /// at the field of view mode, field of view and mouse speeds of `shared`
+    /// (else the file's), both already checked. The sensitivity follows the
+    /// left and right speed. A field of view the game would not take online
+    /// is refused when it changes ([`fov_refusal`]).
     fn make(system: &Path, target: Target, shared: Ut99MouseShared) -> Result<Self, String> {
         let doc = IniDoc::load(&system.join(SettingsFile::User.name()))
             .map_err(|e| format!("Couldn't read your User.ini ({e})."))?;
-        let now = Ut99Mouse::read(&doc).map_err(|e| e.to_string())?;
+        let game = game_ini(system);
+        let now = Ut99Mouse::read(&doc, game.as_ref(), desktop).map_err(|e| e.to_string())?;
+        let mode = shared.mode.unwrap_or(now.mode);
+        let viewed = now
+            .with_fov(mode, shared.fov)
+            .ok_or_else(|| switch_needs_number(mode))?;
+        if now.fov_changes_to(&viewed) && !fov_taken(viewed.mode, viewed.menu_fov, viewed.screen) {
+            return Err(fov_refusal(&viewed, shared.fov.is_some()));
+        }
         let at = Ut99Mouse {
-            fov: shared.fov.unwrap_or(now.fov),
             turn_speed: match shared.turn_speed {
                 Some(v) => as_written(v)?,
                 None => now.turn_speed,
@@ -502,7 +636,7 @@ impl Plan {
                 Some(v) => Some(as_written(v)?),
                 None => now.look_speed,
             },
-            ..now
+            ..viewed
         };
         let new = match target {
             // A typed distance has its DPI (checked before).
@@ -544,7 +678,7 @@ impl Plan {
             at,
             new,
             speed_edits,
-            inexact: inexact(system, &doc),
+            inexact: inexact_in(&doc, game.as_ref(), at.mode, at.screen),
         })
     }
 
@@ -553,10 +687,35 @@ impl Plan {
         sens::ut99_sensitivity_text(self.new)
     }
 
-    /// The field of view to write differs from the file's, to the six
-    /// decimals the game keeps.
+    /// The field of view mode or number to write differs from the file's,
+    /// the number to the six decimals the game keeps.
     fn fov_changes(&self) -> bool {
-        fov_text(self.at.fov) != fov_text(self.now.fov)
+        self.now.fov_changes_to(&self.at)
+    }
+
+    /// The field of view mode to write differs from the file's.
+    fn mode_changes(&self) -> bool {
+        self.at.mode != self.now.mode
+    }
+
+    /// The field of view as the player reads it: in Stretch as before the
+    /// modes (`110`); after a switch to Stretch `106.26 (Stretch)`; in Hor+
+    /// the 4:3 number with the angle drawn on the screen,
+    /// `90 (Hor+, 106.3° on your 2560 x 1440 screen)`, or `90 (Hor+)` when
+    /// the screen size is not known.
+    fn fov_words(&self) -> String {
+        let at = &self.at;
+        match (at.mode, at.screen) {
+            (FovMode::Stretch, _) if !self.mode_changes() => at.fov.to_string(),
+            (FovMode::Stretch, _) => format!("{} (Stretch)", angle_text(at.menu_fov)),
+            (FovMode::HorPlus, Some(s)) => format!(
+                "{} (Hor+, {:.1}° on your {})",
+                angle_text(at.menu_fov),
+                at.fov,
+                screen_words(s)
+            ),
+            (FovMode::HorPlus, None) => format!("{} (Hor+)", angle_text(at.menu_fov)),
+        }
     }
 
     /// The left and right speed to write differs from the file's.
@@ -574,13 +733,12 @@ impl Plan {
         !self.fov_changes() && self.speed_edits.is_empty() && self.now.holds(self.new)
     }
 
-    /// The edits: the sensitivity, the field of view when it changes and
-    /// each mouse speed that changes.
+    /// The edits: the sensitivity, the field of view mode and number when
+    /// they change ([`Ut99Mouse::fov_edits_to`]) and each mouse speed that
+    /// changes.
     fn edits(&self) -> Vec<Edit<'static>> {
         let mut edits = vec![sensitivity_edit(self.new)];
-        if self.fov_changes() {
-            edits.extend(fov_edits(self.at.fov));
-        }
+        edits.extend(self.now.fov_edits_to(&self.at));
         edits.extend(self.speed_edits.iter().cloned());
         edits
     }
@@ -609,7 +767,7 @@ impl Plan {
     /// brackets when they turn at another rate.
     fn summary(&self) -> String {
         let speed = self.at.turn_speed;
-        let fov = self.at.fov;
+        let fov = self.fov_words();
         let about = if self.inexact.is_empty() {
             ""
         } else {
@@ -649,8 +807,15 @@ impl Plan {
     /// besides the sensitivity.
     fn done(&self) -> String {
         let mut set = Vec::new();
+        if self.mode_changes() {
+            set.push(("field of view mode", mode_name(self.at.mode).to_string()));
+        }
         if self.fov_changes() {
-            set.push(("field of view", self.at.fov.to_string()));
+            let number = match self.at.mode {
+                FovMode::Stretch if !self.mode_changes() => self.at.fov.to_string(),
+                FovMode::Stretch | FovMode::HorPlus => angle_text(self.at.menu_fov),
+            };
+            set.push(("field of view", number));
         }
         if self.turn_changes() {
             set.push(("mouse speed left/right", speed_text(self.at.turn_speed)));
@@ -684,6 +849,7 @@ impl Plan {
         let written = self.written();
         let changed: Vec<&str> = [
             (!self.now.holds(self.new), "sensitivity"),
+            (self.mode_changes(), "fov_mode"),
             (self.fov_changes(), "fov"),
             (self.turn_changes(), "speed_left_right"),
             (self.look_changes(), "speed_up_down"),
@@ -691,8 +857,18 @@ impl Plan {
         .into_iter()
         .filter_map(|(changes, name)| changes.then_some(name))
         .collect();
+        // Hor+ (written or replaced) adds its mode and 4:3 number.
+        let hor_plus = if written.mode == FovMode::HorPlus || self.now.mode == FovMode::HorPlus {
+            format!(
+                " fov_mode={} fov_4_3={}",
+                mode_name(written.mode),
+                fov_text(written.menu_fov)
+            )
+        } else {
+            String::new()
+        };
         let result = format!(
-            "sensitivity={} fov={} speed_left_right={} speed_up_down={}",
+            "sensitivity={} fov={} speed_left_right={} speed_up_down={}{hor_plus}",
             self.text(),
             written.fov,
             speed_text(written.turn_speed),
@@ -822,9 +998,15 @@ pub struct Ut99MouseAfter {
     pub cm360: Option<f64>,
     /// The DPI typed, if any.
     pub dpi: Option<u32>,
-    /// The field of view it is worked out for: the one typed, else the one
-    /// read from `User.ini` just now.
+    /// The angle drawn it is worked out for: the field of view typed, else
+    /// the one read from `User.ini` just now, in Hor+ worked out for the
+    /// screen.
     pub fov: f64,
+    /// The field of view mode it would write.
+    pub mode: FovMode,
+    /// The number in the field of view box it would write (the 4:3 angle in
+    /// Hor+).
+    pub menu_fov: f64,
     /// The left and right mouse speed it is worked out for: the one typed,
     /// else the one read from `User.ini` just now.
     pub speed: f64,
@@ -869,6 +1051,8 @@ fn preview(
                 cm360: plan.cm360(),
                 dpi: target.dpi(),
                 fov: plan.at.fov,
+                mode: plan.at.mode,
+                menu_fov: plan.at.menu_fov,
                 speed: plan.at.turn_speed,
                 look: Ut99MouseLook::of(&plan.written(), target.dpi()),
                 unchanged: plan.unchanged(),
@@ -1015,7 +1199,7 @@ pub fn ut99_preview_game_sensitivity(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeSet;
     use std::fs;
     use std::path::PathBuf;
@@ -1038,6 +1222,11 @@ mod tests {
     /// An installed game with `user_ini` as its `User.ini`. Returns (dir,
     /// state file, the ini's path).
     fn installed_with(user_ini: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        installed_at(user_ini, GAME_INI)
+    }
+
+    /// [`installed_with`] with `game_ini` as its `UnrealTournament.ini`.
+    fn installed_at(user_ini: &str, game_ini: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("UnrealTournament99");
         let system = game_dir(&root).join("System");
@@ -1060,7 +1249,7 @@ mod tests {
         .unwrap();
         let ini = system.join("User.ini");
         fs::write(&ini, user_ini).unwrap();
-        fs::write(system.join("UnrealTournament.ini"), GAME_INI).unwrap();
+        fs::write(system.join("UnrealTournament.ini"), game_ini).unwrap();
         let state_file = dir.path().join(STATE_FILE);
         state::update(&state_file, |s| s.install_path = Some(root.clone())).unwrap();
         recover_and_sync(&state_file, &root).unwrap();
@@ -1226,6 +1415,7 @@ mod tests {
         fov: None,
         turn_speed: None,
         look_speed: None,
+        mode: None,
     };
 
     /// Only the field of view typed.
@@ -1389,21 +1579,452 @@ mod tests {
         assert!(!state_file.exists());
     }
 
+    /// [`GAME_INI`] with the screen keys of a real `UnrealTournament.ini`:
+    /// fullscreen at `width` by `height`.
+    fn game_at(width: u32, height: u32) -> String {
+        GAME_INI.replace(
+            "[WinDrv.WindowsClient]\r\n",
+            &format!("[WinDrv.WindowsClient]\r\nWindowedViewportX=1280\r\nWindowedViewportY=720\r\nFullscreenViewportX={width}\r\nFullscreenViewportY={height}\r\nStartupFullscreen=True\r\nStartupBorderless=False\r\n"),
+        )
+    }
+
+    /// [`USER_INI`] with `WeaponFOVScale` where a real file has it.
+    fn user_with_weapon_scale() -> String {
+        USER_INI.replace("FOVFix=0\r\n", "FOVFix=0\r\nWeaponFOVScale=0.670000\r\n")
+    }
+
+    /// [`USER_INI`] in Hor+ at 4:3 angle 90; `DesiredFOV` and `DefaultFOV`
+    /// stay 110, the game's last answer.
+    fn hor_plus_90() -> String {
+        USER_INI
+            .replace("FOVFix=0", "FOVFix=2")
+            .replace("DesiredNarrowFOV=110.000000", "DesiredNarrowFOV=90.000000")
+    }
+
+    /// What the row reads (`Ut99MouseNow`) at 800 DPI for the files the tab
+    /// must show: Hor+ at 4:3 angle 90 on a 2560 x 1440 screen, Stretch 106
+    /// on 1920 x 1080, and Hor+ without a screen size. For
+    /// `tests/wire/mouse-status.json`.
+    pub(crate) fn wire_statuses() -> Vec<(&'static str, Ut99MouseNow)> {
+        let stretch = USER_INI.replace("110.000000", "106.000000");
+        let hor = hor_plus_90();
+        [
+            ("hor_plus", hor.as_str(), game_at(2560, 1440)),
+            ("stretch", stretch.as_str(), game_at(1920, 1080)),
+            ("hor_plus_no_screen", hor.as_str(), GAME_INI.to_string()),
+        ]
+        .into_iter()
+        .map(|(name, user, game)| {
+            let (_dir, state_file, _) = installed_at(user, &game);
+            let now = mouse_status(&state_file, Some(800)).unwrap().now.unwrap();
+            (name, now)
+        })
+        .collect()
+    }
+
+    /// Only the field of view mode sent (as the tab sends it), with
+    /// `fov` typed or not.
+    fn in_mode(mode: FovMode, fov: Option<f64>) -> Ut99MouseShared {
+        Ut99MouseShared {
+            fov,
+            mode: Some(mode),
+            ..KEEP
+        }
+    }
+
+    fn screen(width: u32, height: u32) -> Screen {
+        Screen::new(width, height)
+    }
+
+    /// `FOVFix=2`, `DesiredNarrowFOV=90` and a 2560 x 1440 fullscreen
+    /// `UnrealTournament.ini`: the turn is worked out at 106.26, and a typed
+    /// distance writes the sensitivity for that angle and nothing else.
     #[test]
-    fn a_hor_plus_file_shows_why_and_is_not_written() {
+    fn a_hor_plus_file_turns_at_the_angle_drawn() {
         let _serial = crate::ut99::content::tests::GLOBALS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hor = USER_INI.replace("FOVFix=0", "FOVFix=2");
-        let (_dir, state_file, ini) = installed_with(&hor);
+        let user = hor_plus_90();
+        let (_dir, state_file, ini) = installed_at(&user, &game_at(2560, 1440));
         let s = mouse_status(&state_file, Some(800)).unwrap();
-        assert_eq!(s.now, None);
-        assert!(s.problem.unwrap().contains("Hor+"));
-        // The mouse speed is still shown.
-        assert_eq!(s.speed, Some(1.0));
-        let err = set_mouse(&state_file, cm(800, 30.0), KEEP, None, |_| false).unwrap_err();
-        assert!(err.contains("Hor+"), "{err}");
-        assert_eq!(fs::read_to_string(&ini).unwrap(), hor);
+        assert_eq!(s.problem, None);
+        let now = s.now.clone().unwrap();
+        let drawn = ncp_host::ut99::mouse::hor_plus_fov(90.0, Some(screen(2560, 1440)));
+        assert_eq!(fov_text(drawn), "106.260201");
+        assert_eq!(
+            (now.mode, now.menu_fov, now.fov, now.screen),
+            (FovMode::HorPlus, 90.0, drawn, Some(screen(2560, 1440)))
+        );
+        // Switching to Stretch keeps the picture: the box shows the angle.
+        assert_eq!(now.flip_fov, Some(drawn));
+        assert_eq!(now.inexact, Vec::<String>::new());
+        assert_eq!(
+            now.cm360,
+            Some(sens::ut99_cm360(6.0, 800.0, drawn, 1.0).unwrap())
+        );
+        let msg = set_mouse(
+            &state_file,
+            cm(800, 30.0),
+            in_mode(FovMode::HorPlus, None),
+            s.basis.as_ref(),
+            |_| false,
+        )
+        .unwrap();
+        let want =
+            sens::ut99_sensitivity_text(sens::ut99_sensitivity(30.0, 800.0, drawn, 1.0).unwrap());
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            user.replace(
+                "MouseSensitivity=6.000000",
+                &format!("MouseSensitivity={want}")
+            )
+        );
+        assert_eq!(
+            msg,
+            format!("Sensitivity set to {want}: 30.00 cm/360 at 800 DPI, mouse speed 1, field of view 90 (Hor+, 106.3° on your 2560 x 1440 screen).")
+        );
+    }
+
+    /// Apply with nothing typed, and the game's own sensitivity as it is,
+    /// write nothing in Hor+ too.
+    #[test]
+    fn an_untouched_apply_in_hor_plus_writes_nothing() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let user = hor_plus_90();
+        let (_dir, state_file, ini) = installed_at(&user, &game_at(2560, 1440));
+        let s = mouse_status(&state_file, Some(800)).unwrap();
+        for target in [shown_turn(800), KEPT_TURN, game(6.0, None)] {
+            let p = preview(&state_file, target, in_mode(FovMode::HorPlus, None)).unwrap();
+            assert!(p.after.unwrap().unchanged);
+            // The tab's basis: the DPI only with the turn as shown.
+            let basis = s.basis.clone().map(|b| Ut99MouseBasis {
+                dpi: b.dpi.filter(|_| target == shown_turn(800)),
+                ..b
+            });
+            let msg = set_mouse(
+                &state_file,
+                target,
+                in_mode(FovMode::HorPlus, Some(90.0)),
+                basis.as_ref(),
+                |_| panic!("looked for the game"),
+            )
+            .unwrap();
+            assert!(msg.ends_with("Nothing changed."), "{msg}");
+        }
+        assert_eq!(fs::read_to_string(&ini).unwrap(), user);
+    }
+
+    /// A new 4:3 angle or up/down speed alone keeps the turn, as in Stretch;
+    /// the 4:3 angle writes the three keys as the game does and leaves
+    /// `FOVFix` alone.
+    #[test]
+    fn in_hor_plus_a_new_angle_or_up_down_speed_keeps_the_turn() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let user = hor_plus_90();
+        let (_dir, state_file, ini) = installed_at(&user, &game_at(1920, 1080));
+        let before = mouse_status(&state_file, Some(800)).unwrap().now.unwrap();
+        set_mouse(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, Some(100.0)),
+            None,
+            |_| false,
+        )
+        .unwrap();
+        let drawn = ncp_host::ut99::mouse::hor_plus_fov(100.0, Some(screen(1920, 1080)));
+        let kept = sens::ut99_sensitivity_text(
+            sens::ut99_same_turn(6.0, before.fov, 1.0, drawn, 1.0).unwrap(),
+        );
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            user.replace(
+                "MouseSensitivity=6.000000",
+                &format!("MouseSensitivity={kept}")
+            )
+            .replace("DesiredNarrowFOV=90.000000", "DesiredNarrowFOV=100.000000")
+            .replace(
+                "DesiredFOV=110.000000",
+                &format!("DesiredFOV={}", fov_text(drawn))
+            )
+            .replace(
+                "DefaultFOV=110.000000",
+                &format!("DefaultFOV={}", fov_text(drawn))
+            )
+        );
+        let after = mouse_status(&state_file, Some(800)).unwrap().now.unwrap();
+        assert!((after.cm360.unwrap() - before.cm360.unwrap()).abs() < 0.001);
+        // Up and down alone: only MouseY's speed.
+        let written = fs::read_to_string(&ini).unwrap();
+        set_mouse(
+            &state_file,
+            KEPT_TURN,
+            Ut99MouseShared {
+                look_speed: Some(0.5),
+                ..in_mode(FovMode::HorPlus, None)
+            },
+            None,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            written.replace("aMouseY Speed=1.0", "aMouseY Speed=0.5")
+        );
+    }
+
+    /// A switch of mode alone keeps the picture, so it writes only the mode
+    /// and field of view keys, as the game's video menu does;
+    /// `MouseSensitivity` stays byte for byte. On every screen shape, the
+    /// 4:3 number below 80 on wide screens included.
+    #[test]
+    fn a_switch_of_mode_alone_writes_only_the_mode_and_field_of_view() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let user = user_with_weapon_scale().replace("110.000000", "106.000000");
+        for (w, h) in [(1280, 1024), (1920, 1080), (3440, 1440), (5120, 1440)] {
+            let (_dir, state_file, ini) = installed_at(&user, &game_at(w, h));
+            let s = mouse_status(&state_file, Some(800)).unwrap();
+            let now = s.now.clone().unwrap();
+            let narrow = now.flip_fov.unwrap();
+            let p = preview(
+                &state_file,
+                shown_turn(800),
+                in_mode(FovMode::HorPlus, None),
+            )
+            .unwrap()
+            .after
+            .unwrap();
+            assert_eq!(
+                (p.mode, p.menu_fov, p.fov),
+                (FovMode::HorPlus, narrow, 106.0)
+            );
+            assert_eq!(p.sensitivity, "6.000000");
+            let msg = set_mouse(
+                &state_file,
+                shown_turn(800),
+                in_mode(FovMode::HorPlus, None),
+                s.basis.as_ref(),
+                |_| false,
+            )
+            .unwrap();
+            assert!(
+                msg.starts_with("Field of view mode set to Hor+, field of view to "),
+                "{msg}"
+            );
+            assert_eq!(
+                fs::read_to_string(&ini).unwrap(),
+                user.replace("FOVFix=0", "FOVFix=2").replace(
+                    "DesiredNarrowFOV=106.000000",
+                    &format!("DesiredNarrowFOV={}", fov_text(narrow))
+                ),
+                "{w}x{h}"
+            );
+            let after = mouse_status(&state_file, Some(800)).unwrap().now.unwrap();
+            assert_eq!(after.mode, FovMode::HorPlus);
+            assert!((after.fov - 106.0).abs() < 0.0001);
+            assert!((after.cm360.unwrap() - now.cm360.unwrap()).abs() < 0.0001);
+            if (w, h) == (1280, 1024) {
+                // 5:4 draws the number itself: same number, same picture.
+                assert_eq!(narrow, 106.0);
+            }
+        }
+    }
+
+    /// Without a screen size (keys missing, a borderless window whose saved
+    /// size is not the desktop's, which no Linux run can read anyway, or the
+    /// SDL client) a switch alone can't keep the view: refused with the
+    /// sentence that asks for the number, nothing written. A typed number is
+    /// written, with the turn approximate.
+    #[test]
+    fn a_switch_without_a_screen_size_needs_a_number() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let borderless = game_at(2560, 1440)
+            .replace("StartupFullscreen=True", "StartupFullscreen=False")
+            .replace("StartupBorderless=False", "StartupBorderless=True")
+            .replace("WindowedViewportX=1280", "WindowedViewportX=1234")
+            .replace("WindowedViewportY=720", "WindowedViewportY=567");
+        let sdl = game_at(1920, 1080).replace(
+            "ViewportManager=WinDrv.WindowsClient",
+            "ViewportManager=SDLDrv.SDLClient",
+        ) + "\r\n[SDLDrv.SDLClient]\r\nMouseInputMode=SDL3_INPUT_RawInput\r\n";
+        let want = "The launcher can't tell your screen size, so it can't keep your view the same. Type the field of view you want in Hor+.";
+        for game in [GAME_INI.to_string(), borderless, sdl] {
+            let (_dir, state_file, ini) = installed_at(USER_INI, &game);
+            let now = mouse_status(&state_file, None).unwrap().now.unwrap();
+            assert_eq!((now.flip_fov, now.screen), (None, None));
+            assert_eq!(now.inexact, Vec::<String>::new());
+            let p = preview(&state_file, KEPT_TURN, in_mode(FovMode::HorPlus, None)).unwrap();
+            assert_eq!(p.refused.as_deref(), Some(want));
+            let err = set_mouse(
+                &state_file,
+                KEPT_TURN,
+                in_mode(FovMode::HorPlus, None),
+                None,
+                |_| panic!("looked for the game"),
+            )
+            .unwrap_err();
+            assert_eq!(err, want);
+            assert_eq!(fs::read_to_string(&ini).unwrap(), USER_INI);
+            // A typed number goes through, the turn approximate.
+            let p = preview(
+                &state_file,
+                KEPT_TURN,
+                in_mode(FovMode::HorPlus, Some(110.0)),
+            )
+            .unwrap()
+            .after
+            .unwrap();
+            assert!(p.approximate);
+            set_mouse(
+                &state_file,
+                KEPT_TURN,
+                in_mode(FovMode::HorPlus, Some(110.0)),
+                None,
+                |_| false,
+            )
+            .unwrap();
+            assert_eq!(
+                fs::read_to_string(&ini).unwrap(),
+                USER_INI.replace("FOVFix=0\r\n", "FOVFix=2\r\n") + "WeaponFOVScale=0.670000\r\n"
+            );
+            let now = mouse_status(&state_file, None).unwrap().now.unwrap();
+            assert_eq!(
+                (now.mode, now.menu_fov, now.fov),
+                (FovMode::HorPlus, 110.0, 110.0)
+            );
+            assert_eq!(
+                now.inexact,
+                ["Your UnrealTournament.ini doesn't say your screen size, so the launcher can't tell exactly how wide your Hor+ view is."]
+            );
+            // Back to Stretch with nothing typed: refused the same way.
+            let err = set_mouse(
+                &state_file,
+                KEPT_TURN,
+                in_mode(FovMode::Stretch, None),
+                None,
+                |_| panic!("looked for the game"),
+            )
+            .unwrap_err();
+            assert_eq!(err, want.replace("Hor+.", "Stretch."));
+        }
+    }
+
+    /// A Hor+ view wider than Stretch takes: a switch alone that would keep
+    /// it is refused with why, and nothing is written.
+    #[test]
+    fn a_switch_to_a_view_stretch_does_not_take_says_why() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let user =
+            hor_plus_90().replace("DesiredNarrowFOV=90.000000", "DesiredNarrowFOV=120.000000");
+        let (_dir, state_file, ini) = installed_at(&user, &game_at(1920, 1080));
+        let now = mouse_status(&state_file, None).unwrap().now.unwrap();
+        let wide = now.flip_fov.unwrap();
+        assert!(wide > 130.0);
+        let want = format!(
+            "Your view in Stretch would be {}, which the game doesn't take. Type a field of view from 80 to 130.",
+            angle_text(wide)
+        );
+        assert_eq!(want, "Your view in Stretch would be 133.17, which the game doesn't take. Type a field of view from 80 to 130.");
+        let p = preview(&state_file, KEPT_TURN, in_mode(FovMode::Stretch, None)).unwrap();
+        assert_eq!(p.refused.as_deref(), Some(want.as_str()));
+        let err = set_mouse(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::Stretch, None),
+            None,
+            |_| panic!("looked for the game"),
+        )
+        .unwrap_err();
+        assert_eq!(err, want);
+        // A typed number Stretch takes goes through.
+        set_mouse(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::Stretch, Some(130.0)),
+            None,
+            |_| false,
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&ini).unwrap().contains("FOVFix=0\r\n"));
+    }
+
+    /// Hor+ takes what the game takes online: the angle drawn at least 80,
+    /// the 4:3 number at most 130.
+    #[test]
+    fn a_hor_plus_number_is_held_to_what_the_game_takes() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let user = hor_plus_90();
+        let (_dir, state_file, ini) = installed_at(&user, &game_at(3440, 1440));
+        // About 73 draws 106 on 21:9: taken.
+        let p = preview(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, Some(73.0)),
+        )
+        .unwrap();
+        assert!(p.after.is_some(), "{:?}", p.refused);
+        let (_dir2, state_file2, ini2) = installed_at(&user, &game_at(1920, 1080));
+        let err = set_mouse(
+            &state_file2,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, Some(60.0)),
+            None,
+            |_| panic!("looked for the game"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "In Hor+, 60 shows 75.2° on your 1920 x 1080 screen, and the game takes at least 80°. Type a larger field of view.");
+        let err = set_mouse(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, Some(130.5)),
+            None,
+            |_| panic!("looked for the game"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "In Hor+, type a field of view up to 130.");
+        let (_dir3, state_file3, _ini3) = installed_with(&user);
+        let err = set_mouse(
+            &state_file3,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, Some(75.0)),
+            None,
+            |_| panic!("looked for the game"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "Your UnrealTournament.ini doesn't say your screen size, so in Hor+ type a field of view from 80 to 130.");
+        assert_eq!(fs::read_to_string(&ini).unwrap(), user);
+        assert_eq!(fs::read_to_string(&ini2).unwrap(), user);
+    }
+
+    /// A switch of mode is a write like any other: refused while the game
+    /// runs, nothing written.
+    #[test]
+    fn a_switch_of_mode_is_refused_while_the_game_runs() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_dir, state_file, ini) = installed_at(USER_INI, &game_at(1920, 1080));
+        let err = set_mouse(
+            &state_file,
+            KEPT_TURN,
+            in_mode(FovMode::HorPlus, None),
+            None,
+            |_| true,
+        )
+        .unwrap_err();
+        assert!(err.contains("Close Unreal Tournament"), "{err}");
+        assert_eq!(fs::read_to_string(&ini).unwrap(), USER_INI);
     }
 
     #[test]
@@ -1487,7 +2108,10 @@ mod tests {
         let _serial = crate::ut99::content::tests::GLOBALS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hor = USER_INI.replace("FOVFix=0", "FOVFix=2");
+        // Hor+ without its 4:3 angle.
+        let hor = USER_INI
+            .replace("FOVFix=0", "FOVFix=2")
+            .replace("DesiredNarrowFOV=110.000000\r\n", "");
         let no_speed = USER_INI.replace("aMouseX Speed=1.0", "aMouseX");
         for (ini, target) in [
             (USER_INI.to_string(), cm(99, 30.0)),
@@ -2051,6 +2675,7 @@ mod tests {
             fov: Some(100.0),
             turn_speed: Some(2.0),
             look_speed: Some(4.0),
+            mode: None,
         };
         let msg = set_mouse(&state_file, game(6.0, None), both, None, |_| false).unwrap();
         assert_eq!(
@@ -2474,6 +3099,7 @@ mod tests {
             fov: Some(100.0),
             turn_speed: Some(2.0),
             look_speed: None,
+            mode: None,
         };
         let mut refused = String::new();
         // With one subscriber registered, tracing decides a line's interest

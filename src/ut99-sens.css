@@ -133,7 +133,8 @@
 #ut99-mouse .ut99-sens-fields.ut99-sens-three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-#ut99-mouse .ut99-sens-fields input {
+#ut99-mouse .ut99-sens-fields input,
+#ut99-mouse .ut99-sens-fields select {
   box-sizing: border-box;
   width: 100%;
   max-width: none;
