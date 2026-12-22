@@ -1345,7 +1345,27 @@ where
 /// game, with the index already verified: no network. The caller holds the
 /// install slot `slot`; each file goes in inside the boundary, the game
 /// looked for by `probe`. Never fails the start: a problem is only logged.
+/// When nothing can be waiting ([`nothing_waits`]) no file of PG's is read.
 pub(super) fn place_before_play(root: &Path, slot: &dyn SlotHeld, probe: &dyn GameProbe) {
+    place_before_play_with(root, slot, probe, &content::place);
+}
+
+/// How Play places PG's files: [`content::place`] outside tests.
+type Placer<'a> = dyn Fn(
+        &ContentIndex,
+        Layout<'_>,
+        &content::Enter<'_>,
+        &AtomicBool,
+    ) -> Result<content::Placed, ContentError>
+    + 'a;
+
+/// [`place_before_play`] with `place` doing the placing.
+fn place_before_play_with(
+    root: &Path,
+    slot: &dyn SlotHeld,
+    probe: &dyn GameProbe,
+    place: &Placer<'_>,
+) {
     let tree = tree_key(root, GENERATION.load(Ordering::Acquire));
     // Only an index checked against the tree installed now (compared under
     // the slot the caller holds).
@@ -1368,10 +1388,125 @@ pub(super) fn place_before_play(root: &Path, slot: &dyn SlotHeld, probe: &dyn Ga
         enter_with(root, slot, probe, &still, work)
     };
     if let Err(e) = with_layout(root, digest, |layout| {
-        content::place(&index, layout, &enter, &CANCEL).inspect(super::log::content_placed)
+        if nothing_waits(&index, layout) {
+            return Ok(());
+        }
+        place(&index, layout, &enter, &CANCEL).map(|p| super::log::content_placed(&p))
     }) {
         tracing::warn!(error = %e, "PG content not placed before Play");
     }
+}
+
+/// The marks of the names [`content::place`] gives a file while it puts
+/// it in, and an earlier copy a mod's update moved aside, compared in
+/// lower case.
+const OWN_MARKS: [&str; 2] = [".ncp-new-", ".ncp-old-"];
+
+/// Whether [`content::place`] would find nothing to do for `index` in
+/// `layout`, told from folder listings and sizes only, never from what a
+/// file holds. `false` when anything could be waiting or can't be looked
+/// at, and the placing then runs as it always did:
+///
+/// - a zip in the download cache with its full size (an Update downloaded
+///   it and the game was running);
+/// - a file the game lacks that the previous build holds with PG's size
+///   (an Update takes it from there instead of downloading it), or a mod
+///   file with earlier releases that the game has and the previous build
+///   holds with PG's size (only its bytes tell an earlier copy, which the
+///   placing replaces, from PG's own);
+/// - a name of a file being put in or moved aside in an index folder of
+///   the game (an interrupted placing, settled first);
+/// - a folder of PG's files or of the previous build that is a link or
+///   can't be listed.
+fn nothing_waits(index: &ContentIndex, layout: Layout<'_>) -> bool {
+    let mut game = Folders::default();
+    let mut previous = Folders::default();
+    index.files.iter().all(|file| {
+        let (folder, name) = file.path.split_once('/').unwrap_or(("", &file.path));
+        let name = name.to_ascii_lowercase();
+        let zip = layout.cache.join(format!("{}.zip", file.download.sha256));
+        if std::fs::metadata(&zip).is_ok_and(|m| m.len() == file.download.size_bytes) {
+            return false;
+        }
+        let Some(in_game) = game.names(layout.game, folder) else {
+            return false;
+        };
+        if in_game
+            .keys()
+            .any(|n| OWN_MARKS.iter().any(|m| n.contains(m)))
+        {
+            return false;
+        }
+        let in_game = in_game.contains_key(&name);
+        let Some(old) = layout.previous else {
+            return true;
+        };
+        let Some(in_old) = previous.names(old, folder) else {
+            return false;
+        };
+        let reusable = in_old.get(&name).is_some_and(|path| {
+            std::fs::symlink_metadata(path)
+                .is_ok_and(|m| !m.file_type().is_symlink() && m.len() == file.size_bytes)
+        });
+        !reusable || (in_game && file.replaces.is_empty())
+    })
+}
+
+/// Names of one folder, in lower case, with their paths.
+type Names = std::collections::HashMap<String, PathBuf>;
+
+/// The names in the folders of one tree, each folder listed once; a folder
+/// that is not there has none.
+#[derive(Default)]
+struct Folders {
+    listed: std::collections::HashMap<String, Option<Names>>,
+}
+
+impl Folders {
+    /// The names in `folder` of `tree` under any spelling of it; `None` when
+    /// it is a link, not a folder, or can't be listed.
+    fn names(&mut self, tree: &Path, folder: &str) -> Option<&Names> {
+        self.listed
+            .entry(folder.to_ascii_lowercase())
+            .or_insert_with(|| list_folder(tree, folder))
+            .as_ref()
+    }
+}
+
+/// The names in `folder` of `tree` ([`Folders::names`]), read without
+/// following a link.
+fn list_folder(tree: &Path, folder: &str) -> Option<Names> {
+    let top = match std::fs::read_dir(tree) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Names::new()),
+        Err(_) => return None,
+    };
+    for entry in top {
+        let entry = entry.ok()?;
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(folder)
+        {
+            continue;
+        }
+        // A link or a file under the folder's name: the placing says why.
+        if !entry.file_type().ok()?.is_dir() {
+            return None;
+        }
+        return std::fs::read_dir(entry.path())
+            .ok()?
+            .map(|e| {
+                e.ok().map(|e| {
+                    (
+                        e.file_name().to_string_lossy().to_ascii_lowercase(),
+                        e.path(),
+                    )
+                })
+            })
+            .collect();
+    }
+    Some(Names::new())
 }
 
 /// `read` with the last verified index of the tree whose game folder is
@@ -3089,5 +3224,214 @@ pub(super) mod tests {
             Some(3_700_000)
         );
         clear_sizes();
+    }
+
+    // ---- Play places only what waits ----
+
+    /// A file of ours beside `name`: `<name><mark>` and 16 letters, as
+    /// placing names it.
+    fn own_name(name: &str, mark: &str) -> String {
+        format!("{name}{mark}a1B2c3D4e5F6g7H8")
+    }
+
+    /// Play's placing in [`two_maps`] after `prepare` set up the root (with
+    /// the zips and the map's bytes): how often the placing ran, and the
+    /// game's `Maps` folder afterwards (name, bytes), sorted.
+    fn play_two_maps(
+        prepare: impl Fn(&Path, &[(String, Vec<u8>)], &[u8]),
+    ) -> (usize, Vec<(String, Vec<u8>)>) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (root, _state, entry, bytes, zips, map) = two_maps(dir.path());
+        let maps = game_dir(&root).join("Maps");
+        let index = content::verify_index(&entry, &bytes, &BTreeSet::new()).unwrap();
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let counted = |index: &ContentIndex,
+                       layout: Layout<'_>,
+                       enter: &content::Enter<'_>,
+                       cancel: &AtomicBool| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            content::place(index, layout, enter, cancel)
+        };
+        steady(|| {
+            runs.store(0, Ordering::SeqCst);
+            let _ = std::fs::remove_dir_all(&maps);
+            let _ = std::fs::remove_dir_all(old_dir(&root));
+            let _ = std::fs::remove_dir_all(root.join("downloads"));
+            std::fs::create_dir_all(&maps).unwrap();
+            prepare(&root, &zips, &map);
+            *INDEX.lock().unwrap() = Some((
+                tree_key(&root, GENERATION.load(Ordering::SeqCst)),
+                entry.sha256,
+                index.clone(),
+            ));
+            place_before_play_with(
+                &root,
+                &crate::ut99::boundary_tests::Slot,
+                &|_: &Path| false,
+                &counted,
+            );
+        });
+        *MANIFEST.lock().unwrap() = None;
+        *INDEX.lock().unwrap() = None;
+        let mut left: Vec<(String, Vec<u8>)> = std::fs::read_dir(&maps)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    std::fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        left.sort();
+        (runs.load(Ordering::SeqCst), left)
+    }
+
+    /// Both maps in the game as PG's.
+    fn both_in(root: &Path, map: &[u8]) {
+        let maps = game_dir(root).join("Maps");
+        std::fs::write(maps.join("CTF-A.unr"), map).unwrap();
+        std::fs::write(maps.join("CTF-B.unr"), map).unwrap();
+    }
+
+    /// The game's maps when both are in as PG's.
+    fn in_game(map: &[u8]) -> Vec<(String, Vec<u8>)> {
+        vec![
+            ("CTF-A.unr".to_string(), map.to_vec()),
+            ("CTF-B.unr".to_string(), map.to_vec()),
+        ]
+    }
+
+    /// A normal Play: everything in, nothing downloaded and left, no
+    /// previous build holding a file the game lacks, nothing interrupted.
+    /// The placing, which reads every PG file, does not run.
+    #[test]
+    fn play_with_nothing_waiting_reads_no_pg_file() {
+        let _serial = GLOBALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (runs, _) = play_two_maps(|root, _, map| both_in(root, map));
+        assert_eq!(runs, 0);
+        // The same with a previous build that holds the same maps, and with
+        // one that holds none.
+        let (runs, _) = play_two_maps(|root, _, map| {
+            both_in(root, map);
+            let old = old_dir(root).join("Maps");
+            std::fs::create_dir_all(&old).unwrap();
+            std::fs::write(old.join("CTF-A.unr"), map).unwrap();
+        });
+        assert_eq!(runs, 0);
+        let (runs, _) = play_two_maps(|root, _, map| {
+            both_in(root, map);
+            std::fs::create_dir_all(old_dir(root).join("System")).unwrap();
+        });
+        assert_eq!(runs, 0);
+        // A map the game lacks with nothing here for it waits for Update.
+        let (runs, _) = play_two_maps(|root, _, map| {
+            std::fs::write(game_dir(root).join("Maps").join("CTF-A.unr"), map).unwrap();
+        });
+        assert_eq!(runs, 0);
+    }
+
+    /// A map an Update downloaded while the game ran goes in at Play, as
+    /// before.
+    #[test]
+    fn play_places_a_map_an_update_downloaded_and_left() {
+        let _serial = GLOBALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (runs, left) = play_two_maps(|root, zips, map| {
+            std::fs::write(game_dir(root).join("Maps").join("CTF-B.unr"), map).unwrap();
+            let cache = cache_dir(root);
+            std::fs::create_dir_all(&cache).unwrap();
+            let (_, zip) = &zips[0];
+            let name = format!("{}.zip", digest_of(root.parent().unwrap(), zip));
+            std::fs::write(cache.join(name), zip).unwrap();
+        });
+        assert_eq!(runs, 1);
+        let (map, _) = map_package();
+        assert_eq!(left, in_game(&map));
+    }
+
+    /// A map the game lacks and the previous build holds goes in at Play
+    /// from there, as before.
+    #[test]
+    fn play_places_a_map_the_previous_build_holds() {
+        let _serial = GLOBALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (runs, left) = play_two_maps(|root, _, map| {
+            std::fs::write(game_dir(root).join("Maps").join("CTF-B.unr"), map).unwrap();
+            let old = old_dir(root).join("Maps");
+            std::fs::create_dir_all(&old).unwrap();
+            std::fs::write(old.join("ctf-a.UNR"), map).unwrap();
+        });
+        assert_eq!(runs, 1);
+        let (map, _) = map_package();
+        assert_eq!(left, in_game(&map));
+    }
+
+    /// What an interrupted placing left is settled at Play, as before: a
+    /// file being put in is deleted, an earlier copy moved aside goes back
+    /// to its free name.
+    #[test]
+    fn play_settles_what_an_interrupted_placing_left() {
+        let _serial = GLOBALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (map, _) = map_package();
+        let (runs, left) = play_two_maps(|root, _, map| {
+            both_in(root, map);
+            let maps = game_dir(root).join("Maps");
+            std::fs::write(maps.join(own_name("CTF-A.unr", ".ncp-new-")), b"half").unwrap();
+        });
+        assert_eq!(runs, 1);
+        assert_eq!(left, in_game(&map));
+        let (runs, left) = play_two_maps(|root, _, map| {
+            let maps = game_dir(root).join("Maps");
+            std::fs::write(maps.join("CTF-A.unr"), map).unwrap();
+            std::fs::write(maps.join(own_name("CTF-B.unr", ".ncp-old-")), map).unwrap();
+        });
+        assert_eq!(runs, 1);
+        assert_eq!(left, in_game(&map));
+    }
+
+    /// A mod file with earlier releases that the game has and the previous
+    /// build holds with PG's size may be an earlier copy the placing
+    /// replaces: only its bytes tell, so the placing runs. A folder that is
+    /// a link is never listed through: the placing runs and says why.
+    #[test]
+    fn play_places_when_only_a_files_bytes_can_tell() {
+        let _serial = GLOBALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = tempfile::TempDir::new().unwrap();
+        let (root, _state, entry, bytes, _zips, map) = two_maps(dir.path());
+        *MANIFEST.lock().unwrap() = None;
+        let mut index = content::verify_index(&entry, &bytes, &BTreeSet::new()).unwrap();
+        std::fs::create_dir_all(game_dir(&root).join("Maps")).unwrap();
+        both_in(&root, &map);
+        let old = old_dir(&root);
+        std::fs::create_dir_all(old.join("Maps")).unwrap();
+        std::fs::write(old.join("Maps").join("CTF-A.unr"), &map).unwrap();
+        let game = game_dir(&root);
+        let cache = cache_dir(&root);
+        let waits = |index: &ContentIndex| {
+            nothing_waits(
+                index,
+                Layout {
+                    game: &game,
+                    previous: Some(&old),
+                    cache: &cache,
+                    free_space: &|_| None,
+                    shared_drive: true,
+                    list_current: &|| true,
+                },
+            )
+        };
+        assert!(waits(&index));
+        index.files[0].replaces.push(content::Earlier {
+            sha256: digest(7),
+            version: Some("1".into()),
+            versions: Vec::new(),
+        });
+        assert!(!waits(&index));
+        index.files[0].replaces.clear();
+        #[cfg(unix)]
+        {
+            std::fs::rename(old.join("Maps"), dir.path().join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("elsewhere"), old.join("Maps")).unwrap();
+            assert!(!waits(&index));
+        }
     }
 }

@@ -36,16 +36,48 @@ pub const PLACED_FILE: &str = "launcher-placed.json";
 /// list the sentinel (the switch reads `files` for what the build owns),
 /// but no marker is ever in [`BuildRecord::hashes`], in PG's published file
 /// list, or in what Verify reports, and none is ever the player's. Compared
-/// without regard to ASCII case.
+/// without regard to ASCII case. The temporary file a record is written to
+/// first ([`BuildRecord::save`]) counts as one too ([`is_launcher_marker`]).
 pub const LAUNCHER_MARKERS: [&str; 3] = [RECORD_FILE, super::switch::SENTINEL, PLACED_FILE];
 
+/// Start of the name of the temporary file a record is written to before
+/// it is moved over [`RECORD_FILE`]; [`RECORD_TEMP_RANDOM`] letters or
+/// digits and [`RECORD_TEMP_SUFFIX`] follow.
+const RECORD_TEMP_PREFIX: &str = "launcher-build.json.";
+
+/// End of the name of a record's temporary file.
+const RECORD_TEMP_SUFFIX: &str = ".tmp";
+
+/// How many random letters or digits are in the name of a record's
+/// temporary file.
+const RECORD_TEMP_RANDOM: usize = 6;
+
 /// Whether `relative` (a `/`-separated path from a tree's root) is one of
-/// [`LAUNCHER_MARKERS`].
+/// [`LAUNCHER_MARKERS`], or a temporary file of [`BuildRecord::save`] at
+/// the root that a stop left behind.
 #[must_use]
 pub fn is_launcher_marker(relative: &str) -> bool {
     LAUNCHER_MARKERS
         .iter()
         .any(|marker| relative.eq_ignore_ascii_case(marker))
+        || is_record_temp(relative)
+}
+
+/// Whether `relative` is named as [`BuildRecord::save`] names its
+/// temporary file, at the root of a tree. Compared without regard to ASCII
+/// case.
+fn is_record_temp(relative: &str) -> bool {
+    let random = RECORD_TEMP_PREFIX.len()..RECORD_TEMP_PREFIX.len() + RECORD_TEMP_RANDOM;
+    relative.len() == random.end + RECORD_TEMP_SUFFIX.len()
+        && relative
+            .get(..random.start)
+            .is_some_and(|p| p.eq_ignore_ascii_case(RECORD_TEMP_PREFIX))
+        && relative
+            .get(random.end..)
+            .is_some_and(|s| s.eq_ignore_ascii_case(RECORD_TEMP_SUFFIX))
+        && relative.as_bytes()[random]
+            .iter()
+            .all(u8::is_ascii_alphanumeric)
 }
 
 /// Recorded files the game or the player rewrites: `UnrealEd.ini`, which the
@@ -266,16 +298,43 @@ impl BuildRecord {
         Ok(record)
     }
 
-    /// Write the record into the tree at `tree`. Called last when a tree is
-    /// built, so a tree with a record is a complete one.
+    /// Write the record into the tree at `tree`, a tree not in use (the
+    /// game in use gets its record with its tree, by the switch). Called
+    /// last when a tree is built, so a tree with a record is a complete
+    /// one. The record is written whole to a temporary file beside it,
+    /// flushed to disk and moved over the old one in one step: a stop at
+    /// any point leaves the old record or the new one, never a part of one.
+    /// Temporary files an earlier stop left there are removed first.
     ///
     /// # Errors
     ///
     /// Any I/O error writing the file, annotated with its path.
     pub fn save(&self, tree: &Path) -> io::Result<()> {
+        self.save_with(tree, &mut |tmp, path| {
+            super::commit::persist_over(tmp, path)
+        })
+    }
+
+    /// [`Self::save`] with `place` moving the written temporary file over
+    /// the record.
+    fn save_with(
+        &self,
+        tree: &Path,
+        place: &mut dyn FnMut(tempfile::TempPath, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let path = tree.join(RECORD_FILE);
+        let failed = |e: io::Error| annotate(e, "write build record", &path);
         let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        std::fs::write(&path, json).map_err(|e| annotate(e, "write build record", &path))
+        remove_record_temps(tree);
+        let mut tmp = tempfile::Builder::new()
+            .prefix(RECORD_TEMP_PREFIX)
+            .suffix(RECORD_TEMP_SUFFIX)
+            .rand_bytes(RECORD_TEMP_RANDOM)
+            .tempfile_in(tree)
+            .map_err(failed)?;
+        io::Write::write_all(&mut tmp, &json).map_err(failed)?;
+        let tmp = super::commit::finish(tmp).map_err(failed)?;
+        place(tmp, &path).map_err(failed)
     }
 
     /// Note that the launcher just put the files `placed` (`/`-separated
@@ -423,6 +482,30 @@ pub(crate) fn noted_in(tree: &Path) -> BTreeMap<String, FileHash> {
     }
 }
 
+/// Remove the temporary files of [`BuildRecord::save`] that a stop left at
+/// the root of the tree at `tree`: plain files only (a link or a folder of
+/// that name is left alone) with a name only that save gives a file. One
+/// that can't be removed now is logged and stays; it is a marker
+/// ([`is_launcher_marker`]), never a game file or the player's.
+fn remove_record_temps(tree: &Path) {
+    let entries = match fs::read_dir(tree) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tracing::warn!(path = %tree.display(), error = %e, "couldn't look for an old temporary record");
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_str().is_some_and(is_record_temp)
+            && entry.file_type().is_ok_and(|t| t.is_file());
+        if ours {
+            if let Err(e) = fs::remove_file(entry.path()) {
+                tracing::warn!(path = %entry.path().display(), error = %e, "couldn't remove an old temporary record");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,6 +575,112 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         record().save(dir.path()).unwrap();
         assert_eq!(BuildRecord::load(dir.path()).unwrap(), record());
+        let mut other = record();
+        other.tag = "v469f".to_string();
+        other.save(dir.path()).unwrap();
+        assert_eq!(BuildRecord::load(dir.path()).unwrap(), other);
+        assert_eq!(names(dir.path()), [RECORD_FILE]);
+    }
+
+    /// Every name in the folder `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A save that stops after the new record is written, before it is in
+    /// place, leaves the old record exactly as it was and no other file.
+    #[test]
+    fn a_save_that_fails_leaves_the_old_record_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        record().save(dir.path()).unwrap();
+        let before = fs::read(dir.path().join(RECORD_FILE)).unwrap();
+        let mut other = record();
+        other.tag = "v469f".to_string();
+        let mut written = None;
+        let err = other
+            .save_with(dir.path(), &mut |tmp, _| {
+                written = Some(fs::read(&tmp).unwrap());
+                Err(io::Error::other("stopped"))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("stopped"), "{err}");
+        assert_eq!(written, Some(serde_json::to_vec_pretty(&other).unwrap()));
+        assert_eq!(fs::read(dir.path().join(RECORD_FILE)).unwrap(), before);
+        assert_eq!(BuildRecord::load(dir.path()).unwrap(), record());
+        assert_eq!(names(dir.path()), [RECORD_FILE]);
+    }
+
+    /// A temporary record a stop left behind is no file of the game: not
+    /// hashed, not compared with PG's list, not checked by Verify, and the
+    /// next save removes it. Only a plain file at the root with exactly
+    /// that kind of name counts.
+    #[test]
+    fn a_temporary_record_left_behind_is_ignored_and_removed_by_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path();
+        fs::create_dir_all(tree.join("System")).unwrap();
+        fs::write(tree.join("System/Core.dll"), b"core").unwrap();
+        let mut buffer = vec![0u8; 1024];
+        let core =
+            crate::ut99::tree::hash_file(&tree.join("System/Core.dll"), &mut buffer, &mut |_| {})
+                .unwrap();
+        let mut built = record();
+        built.files = ["System/Core.dll".to_string()].into();
+        built.hashes = [("System/Core.dll".to_string(), core)].into();
+        built.save(tree).unwrap();
+
+        let left = "launcher-build.json.aB3dE9.tmp";
+        fs::write(tree.join(left), b"{\"tag\":").unwrap();
+        assert!(is_launcher_marker(left));
+        assert!(is_launcher_marker(&left.to_ascii_uppercase()));
+        for not_ours in [
+            "launcher-build.json.bak",
+            "launcher-build.json.aB3dE9.tmp.txt",
+            "launcher-build.json.aB3-E9.tmp",
+            "launcher-build.json.aB3dE.tmp",
+            "System/launcher-build.json.aB3dE9.tmp",
+        ] {
+            assert!(!is_launcher_marker(not_ours), "{not_ours}");
+        }
+
+        // Verify: the record's files only, all as built.
+        let check = crate::ut99::tree::check_installed(tree, &built, None, |_, _| {}).unwrap();
+        assert!(check.intact(), "{check:?}");
+        // A record naming it, as one listing every file would, loads
+        // without it, and the comparison with PG's list never names it.
+        let mut named = serde_json::to_value(&built).unwrap();
+        named["hashes"][left] = serde_json::json!({ "size_bytes": 7, "sha256": "07".repeat(32) });
+        fs::write(tree.join(RECORD_FILE), named.to_string()).unwrap();
+        assert_eq!(BuildRecord::load(tree).unwrap().hashes, built.hashes);
+        let mut hashes = built.hashes.clone();
+        hashes.insert(left.to_string(), core);
+        let list = crate::ut99::tree::TreeList {
+            files: built.hashes.clone(),
+        };
+        assert!(crate::ut99::tree::compare(&hashes, &list).is_empty());
+
+        // A folder and a link of that kind of name are not removed.
+        let folder = "launcher-build.json.Folder.tmp";
+        fs::create_dir(tree.join(folder)).unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = "launcher-build.json.LinkTo.tmp";
+            std::os::unix::fs::symlink(tree.join("System/Core.dll"), tree.join(link)).unwrap();
+            link
+        };
+
+        built.save(tree).unwrap();
+        assert!(!tree.join(left).exists());
+        assert!(tree.join(folder).is_dir());
+        #[cfg(unix)]
+        assert!(fs::symlink_metadata(tree.join(link)).is_ok());
+        assert_eq!(fs::read(tree.join("System/Core.dll")).unwrap(), b"core");
+        assert_eq!(BuildRecord::load(tree).unwrap(), built);
     }
 
     #[test]

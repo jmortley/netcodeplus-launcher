@@ -20,12 +20,19 @@
 //! launcher moves into place or goes back to. The next operation finishes
 //! deleting it.
 //!
-//! The player's demos (`Demos/`) and screenshots (`System/Screenshots/`) are
-//! never deleted (see [`is_demo_or_screenshot`]). They go with the tree that
-//! is put in use on every switch, reinstall and going back, and before any
-//! tree is deleted they are moved out of it into the game in use (into
-//! [`kept_dir`] when the game has a file of that name). When that fails, the
-//! tree is not deleted.
+//! The player's recordings (demos and screenshots: `Demos/`,
+//! `System/Screenshots/` and every `.dem` file anywhere in the tree) are
+//! never deleted (see [`is_recording`]); only a normal file counts, never a
+//! link. They go with the tree that is put in use on every switch,
+//! reinstall and going back, and before any tree is deleted they are moved
+//! out of it into the game in use (into [`kept_dir`] when the game has a
+//! file of that name). When that fails, the tree is not deleted.
+//!
+//! A link left in a tree that is to be deleted (a symbolic link or, on
+//! Windows, a junction or any other reparse point) is never deleted or
+//! followed: right before the tree is deleted it is moved, as the link
+//! itself, into a folder of [`kept_dir`] of its own ([`delete_marked`]).
+//! When one can't be moved, the tree is not deleted.
 //!
 //! No move of a file of the player's ever replaces a file: the move itself
 //! refuses a name that is taken ([`move_entry`]), whatever the plan said.
@@ -69,10 +76,10 @@
 //! launcher's file, and Verify does not compare it).
 //!
 //! A reinstall switches in a clean tree (its record says
-//! [`BuildRecord::clean_install`]): of the player's files only the demos and
-//! screenshots are carried into it, so the tree moved aside keeps every other
-//! file of the player's. Going back from the clean tree carries its demos and
-//! screenshots out of it and moves every other file of the player's in it
+//! [`BuildRecord::clean_install`]): of the player's files only the
+//! recordings are carried into it, so the tree moved aside keeps every other
+//! file of the player's. Going back from the clean tree carries its
+//! recordings out of it and moves every other file of the player's in it
 //! into a folder of [`kept_dir`] of its own (`<tag>-clean-reinstall-<n>`), so
 //! the tree gone back to is as it was and the clean tree left at `game.new`
 //! holds only its build. The journal and recovery are the same.
@@ -516,10 +523,22 @@ pub(crate) fn readable_identity(path: &Path) -> Option<String> {
 
 /// What tells the folder at `path` from any other: on Unix its device and
 /// inode, with when it was created. Renaming keeps it; a folder made in its
-/// place, or a copy, gets another. `None` when it can't be read.
+/// place, or a copy, gets another. `None` when it can't be read. A link is
+/// looked at itself, not followed.
 #[cfg(not(windows))]
 fn tree_identity(path: &Path) -> Option<String> {
-    let meta = fs::symlink_metadata(path).ok()?;
+    meta_identity(&fs::symlink_metadata(path).ok()?)
+}
+
+/// What `path` leads to, a link followed ([`Followed`]).
+#[cfg(not(windows))]
+fn followed_identity(path: &Path) -> Followed {
+    Followed::of(fs::metadata(path).map(|meta| meta_identity(&meta)))
+}
+
+/// The identity [`tree_identity`] reads, from `meta`.
+#[cfg(not(windows))]
+fn meta_identity(meta: &fs::Metadata) -> Option<String> {
     let created = meta
         .created()
         .ok()
@@ -545,24 +564,74 @@ fn tree_identity(path: &Path) -> Option<String> {
 /// to a name deleted and made again soon after, and tools can set it.
 /// `None` when it can't be read.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 fn tree_identity(path: &Path) -> Option<String> {
+    handle_identity(&open_no_follow(path, 0).ok()?)
+}
+
+/// What `path` leads to, a reparse point followed ([`Followed`]).
+#[cfg(windows)]
+fn followed_identity(path: &Path) -> Followed {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
     };
-    let folder = fs::OpenOptions::new()
+    let followed = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path);
+    Followed::of(followed.map(|file| handle_identity(&file)))
+}
+
+/// What a link leads to, read by following it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Followed {
+    /// Something, with this identity ([`tree_identity`]).
+    Identity(String),
+    /// Nothing: the name it leads to does not exist.
+    Missing,
+    /// It could not be read.
+    Unreadable,
+}
+
+impl Followed {
+    /// What an open or a look that followed the link found: the identity
+    /// read, nothing there (only "not found"), or anything else unreadable.
+    fn of(read: io::Result<Option<String>>) -> Self {
+        match read {
+            Ok(Some(identity)) => Self::Identity(identity),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::Missing,
+            Ok(None) | Err(_) => Self::Unreadable,
+        }
+    }
+}
+
+/// Open `path` itself (a reparse point as itself, not followed; a folder
+/// too) to read its attributes, with the further access rights `access`.
+#[cfg(windows)]
+fn open_no_follow(path: &Path, access: u32) -> io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | access)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .ok()?;
+}
+
+/// The identity [`tree_identity`] reads, through the open handle `file`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn handle_identity(file: &fs::File) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
     // SAFETY: all-zero bytes are a valid value of this plain C struct.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: the handle is open for as long as `folder` lives, and `info`
+    // SAFETY: the handle is open for as long as `file` lives, and `info`
     // is a valid place for the call to write its answer.
-    if unsafe { GetFileInformationByHandle(folder.as_raw_handle(), &mut info) } == 0 {
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return None;
     }
     let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
@@ -691,11 +760,20 @@ fn set_note(root: &Path, text: Option<&str>) -> io::Result<()> {
     }
 }
 
-/// Delete the tree at `tree`, which a note vouches for: everything but the
-/// sentinel first, then the sentinel, then the empty folder (not
-/// recursively). A stop at any point leaves a matching sentinel or an empty
-/// folder, so the next run finishes it.
-fn delete_marked(tree: &Path) -> io::Result<()> {
+/// Delete the tree at `tree`, which a note vouches for, under the install
+/// root `root`. First every link in it ([`moves_as_link`]) is moved, as the link
+/// itself and with `rename`, into one new folder of [`kept_dir`] named after
+/// the tree's patch tag, under its path in the tree ([`keep_links`]): a link
+/// is never deleted and never followed. One that can't be moved stops the
+/// deletion before anything is deleted. Then everything but the sentinel,
+/// then the sentinel, then the empty folder (not recursively). A stop at any
+/// point leaves each link in one of its two places and a matching sentinel
+/// or an empty folder, so the next run finishes it.
+fn delete_marked<F>(root: &Path, tree: &Path, rename: &mut F) -> io::Result<()>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    keep_links(root, tree, rename)?;
     for entry in fs::read_dir(tree).map_err(|e| annotate(e, "list", tree))? {
         let entry = entry.map_err(|e| annotate(e, "list", tree))?;
         if entry.file_name() == SENTINEL {
@@ -716,6 +794,490 @@ fn delete_marked(tree: &Path) -> io::Result<()> {
         _ => {}
     }
     fs::remove_dir(tree).map_err(|e| annotate(e, "delete old game folder", tree))
+}
+
+/// Move every link in the tree at `tree` ([`links_in`]) with `rename`, as
+/// the link itself, into one new folder of [`kept_dir`] under `root`, named
+/// as described there after the tree's patch tag, each under its path in
+/// the tree. Before anything of a link moves, the system has to show the
+/// link itself apart from what it points to ([`link_itself`]); where it
+/// can't, nothing moves. While a link moves, every try of [`move_once`]
+/// moves it through the link itself ([`move_link_once`]). Each move is one
+/// rename, so a stop at any point leaves every link in one of its two
+/// places; the next run moves the rest into a folder of its own. After the
+/// move the link has to be gone from where it was and be at its new place
+/// ([`kept_as_link`]). Any failure stops here, naming the link, with
+/// nothing deleted; a folder made for it goes again while it is empty.
+fn keep_links<F>(root: &Path, tree: &Path, rename: &mut F) -> io::Result<()>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    let found = links_in(tree)?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    let tag = BuildRecord::load(tree).map_or_else(|_| String::new(), |record| record.tag);
+    let mut folders = KeptFolders::new(kept_dir(root), &tag);
+    let mut done = Done::default();
+    for link in found {
+        let from = tree.join(&link.path);
+        let moved = link_itself(&from).and_then(|identity| {
+            let to = Path::new(KEPT).join(folders.place(&link.path, &link.key)?);
+            let _moving = MovingGuard::start(Moving::Link);
+            move_one(
+                tree,
+                &link.path,
+                root,
+                &to,
+                "keep a link aside",
+                &mut done,
+                rename,
+            )?;
+            kept_as_link(&from, &root.join(&to), &identity)
+        });
+        if let Err(e) = moved {
+            for dir in done.created.iter().rev() {
+                let _ = fs::remove_dir(dir);
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Refuse to start deleting the tree at `tree` when one of its links can't
+/// be shown apart from what it points to ([`link_itself`]): asked before
+/// anything of the deletion starts (its recordings salvaged, its move to
+/// [`retired_dir`], a folder made in [`kept_dir`]), so a refused tree stays
+/// where and what it was. [`keep_links`] asks again for each link right
+/// before it moves, as the tree can change in between.
+fn links_movable(tree: &Path) -> io::Result<()> {
+    links_in(tree)?
+        .iter()
+        .try_for_each(|link| link_itself(&tree.join(&link.path)).map(|_| ()))
+}
+
+/// The identity of the link at `path` itself ([`tree_identity`]), once it
+/// is shown to be the link and not what it points to: it is a link by its
+/// folder's listing ([`listed_link`]), its own identity can be read, and
+/// following it finds either something else (another identity) or nothing
+/// at all (a link that leads nowhere has nothing a move could take by
+/// mistake). A system that gives the same answer both ways does not let
+/// the launcher address the link itself, so a move of it could move what it
+/// points to: refused, as is a link whose identity can't be read, or whose
+/// target is there but can't be read.
+fn link_itself(path: &Path) -> io::Result<String> {
+    let is_a_link = listed_link(path);
+    match link_identities(path) {
+        (Some(own), followed) if is_a_link && proves_link(&own, &followed) => Ok(own),
+        _ => Err(link_refused(path)),
+    }
+}
+
+/// Whether a link whose own identity is `own` and that leads to `followed`
+/// is shown to be addressed as itself ([`link_itself`]).
+fn proves_link(own: &str, followed: &Followed) -> bool {
+    match followed {
+        Followed::Identity(target) => target != own,
+        Followed::Missing => true,
+        Followed::Unreadable => false,
+    }
+}
+
+/// The refusal to move the link at `path`.
+fn link_refused(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "{} is a link the launcher can't move aside safely on this system. Remove that link \
+         yourself, then try again.",
+        path.display()
+    ))
+}
+
+/// The identity of what is at `path` read without following it, and what
+/// following it finds ([`tree_identity`], [`followed_identity`]).
+fn link_identities(path: &Path) -> (Option<String>, Followed) {
+    #[cfg(test)]
+    if let Some(read) = LINK_IDENTITIES.with(|hook| hook.borrow().as_ref().map(|read| read(path))) {
+        return read;
+    }
+    (tree_identity(path), followed_identity(path))
+}
+
+/// A test's stand-in for both identity reads of [`link_identities`].
+#[cfg(test)]
+type IdentityHook = Box<dyn Fn(&Path) -> (Option<String>, Followed)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: what [`link_identities`] reads instead.
+    static LINK_IDENTITIES: std::cell::RefCell<Option<IdentityHook>> =
+        std::cell::RefCell::new(None);
+}
+
+/// One try of a move of the link at `from` to `to`, made through the link
+/// itself and never replacing anything. On Windows the link is opened as
+/// itself (`FILE_FLAG_OPEN_REPARSE_POINT`), shown through that handle to be
+/// the link and not what it points to ([`link_itself`], read again there),
+/// and renamed through the same handle. Elsewhere [`link_itself`] is asked
+/// again and the name is renamed; a rename never follows the last part of
+/// a path there.
+#[cfg(not(windows))]
+fn move_link_once(from: &Path, to: &Path) -> io::Result<()> {
+    link_itself(from)?;
+    if no_replace::move_to_free_name(from, to)? {
+        Ok(())
+    } else {
+        Err(taken(to))
+    }
+}
+
+/// [`move_link_once`] on Windows.
+#[cfg(windows)]
+fn move_link_once(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    // A failure to open it is returned as it is: Windows holding it for a
+    // moment is retried.
+    let link = open_no_follow(from, DELETE)?;
+    let is_a_link = name_surrogate(attribute_tag(&link));
+    match handle_identity(&link) {
+        Some(own) if is_a_link && proves_link(&own, &followed_identity(from)) => {
+            rename_handle(&link, to)
+        }
+        _ => Err(link_refused(from)),
+    }
+}
+
+/// Rename what the open handle `file` is to the full path `to`, never
+/// replacing anything there (`SetFileInformationByHandle` with
+/// `FILE_RENAME_INFO`). The handle needs `DELETE` access.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn rename_handle(file: &fs::File, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileRenameInfo, SetFileInformationByHandle, FILE_RENAME_INFO,
+    };
+    let name: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let name_bytes = name.len() * std::mem::size_of::<u16>();
+    let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The name follows the header in the same buffer, with a NUL after it.
+    let size = (offset + name_bytes + std::mem::size_of::<u16>())
+        .max(std::mem::size_of::<FILE_RENAME_INFO>());
+    let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "the path is too long");
+    let length = u32::try_from(name_bytes).map_err(|_| too_long())?;
+    let size_u32 = u32::try_from(size).map_err(|_| too_long())?;
+    // Zeroed, and aligned for the header: `u64` is at least as aligned.
+    let mut buffer = vec![0u64; size.div_ceil(std::mem::size_of::<u64>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buffer` holds `size` bytes, at least a whole header, aligned
+    // for it; the name is copied into the bytes after `offset`, which fit.
+    unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = length;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            info.cast::<u8>().add(offset).cast::<u16>(),
+            name.len(),
+        );
+    }
+    // SAFETY: the handle is open for as long as `file` lives, and `info`
+    // points at `size` valid bytes laid out as `FILE_RENAME_INFO`.
+    if unsafe {
+        SetFileInformationByHandle(file.as_raw_handle(), FileRenameInfo, info.cast(), size_u32)
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// The last check of a move of the link at `from` to `at` that said it was
+/// done: the listing of `from`'s folder no longer has it, and the listing of
+/// `at`'s folder has a link there ([`listed_link`]) with the link's own
+/// `identity`. Folder listings decide, not opening the names: a system that
+/// follows a link's name when it opens it reports a link left behind that
+/// now leads nowhere as gone. Anything else is an error that says where
+/// things are now; nothing is moved back and nothing is deleted.
+fn kept_as_link(from: &Path, at: &Path, identity: &str) -> io::Result<()> {
+    // Only a listing that is read and lacks the name shows it gone.
+    let source_left = !matches!(listed_entry(from), Listed::Absent);
+    let kept = !matches!(listed_entry(at), Listed::Absent);
+    let the_link =
+        kept && listed_link(at) && tree_identity(at).is_some_and(|there| there == identity);
+    if !source_left && the_link {
+        return Ok(());
+    }
+    let (from, at) = (from.display(), at.display());
+    let message = match (source_left, kept) {
+        (true, true) => format!(
+            "{from} is a link the launcher couldn't move aside: the link is still there, and \
+             what is now at {at} is not the link (most likely what it points to). Nothing was \
+             deleted. Move that back to where the link points, remove the link yourself, then \
+             try again."
+        ),
+        (_, false) => format!(
+            "{from} is a link the launcher couldn't move aside: it did not arrive at {at}. \
+             Nothing was deleted. Check both places, then try again."
+        ),
+        (false, true) => format!(
+            "{from} is a link the launcher couldn't move aside: what is now at {at} is not \
+             that link. Nothing was deleted. Check {at}, then try again."
+        ),
+    };
+    Err(io::Error::other(message))
+}
+
+/// Every link in the tree at `tree` ([`walk`], which reads it from each
+/// folder's listing), by its path in the tree. A link is listed, never
+/// followed or walked into.
+fn links_in(tree: &Path) -> io::Result<Vec<Entry>> {
+    Ok(walk(tree)?
+        .files
+        .into_iter()
+        .filter(|entry| entry.link)
+        .collect())
+}
+
+/// Whether `meta`, looked at without following a link, is a link: a
+/// symbolic link or, on Windows, a junction or any other reparse point.
+/// What a recording may not be ([`normal_file`]); what moves only as a link
+/// is narrower ([`listed_as_link`]).
+fn is_link(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink() || reparse_point(meta)
+}
+
+/// Whether `meta` has the reparse point attribute, whatever its kind.
+#[cfg(windows)]
+fn reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+/// Off Windows there are no reparse points; a link is a symbolic link.
+#[cfg(not(windows))]
+fn reparse_point(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// Whether what is at `path` itself shows it is a link when looked at by
+/// its own name ([`listed_as_link`] on that look). Only ever adds to what a
+/// folder's listing said: a system that opens a link's name as what it
+/// points to shows a plain file or folder here. Nothing at `path` is not a
+/// link; anything that can't be looked at is taken for one.
+fn path_shows_link(path: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(read) = readings(path) {
+        return link_by_probes(read.path.0, read.path.1, || read.handle);
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) => link_by_probes(meta.file_type().is_symlink(), reparse_point(&meta), || {
+            handle_probe(path)
+        }),
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+    }
+}
+
+/// What the listing of the folder `path` is in says of it.
+enum Listed {
+    /// The entry, with the listing's own metadata of it (not followed).
+    Entry(fs::Metadata),
+    /// The listing was read and has no entry of that name.
+    Absent,
+    /// The folder could not be listed, or the entry not looked at.
+    Unlistable,
+}
+
+/// What the listing of `path`'s folder says of `path`: its entry, found by
+/// its name as spelled, else by the name compared as a drive that ignores
+/// case would ([`fold`]).
+fn listed_entry(path: &Path) -> Listed {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Listed::Unlistable;
+    };
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Listed::Unlistable;
+    };
+    let wanted = fold(&name.to_string_lossy());
+    let mut alike = None;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return Listed::Unlistable;
+        };
+        if entry.file_name() == name {
+            alike = Some(entry);
+            break;
+        }
+        if alike.is_none() && fold(&entry.file_name().to_string_lossy()) == wanted {
+            alike = Some(entry);
+        }
+    }
+    match alike.map(|entry| entry.metadata()) {
+        Some(Ok(meta)) => Listed::Entry(meta),
+        Some(Err(_)) => Listed::Unlistable,
+        None => Listed::Absent,
+    }
+}
+
+/// Whether what is at `path` moves only as a link, after the proof
+/// ([`link_itself`]), and is set aside rather than deleted, by the listing
+/// of its folder ([`listed_as_link`]), or by its own name when that shows a
+/// link ([`path_shows_link`]). A name the listing lacks or that can't be
+/// listed is taken for a link, so it is refused rather than moved.
+///
+/// A link to a file on a system that lists it as a plain file (Wine lists a
+/// Unix symbolic link to a file that way) can't be told from the file by
+/// any look at all: it is carried and deleted as a file.
+fn listed_link(path: &Path) -> bool {
+    match listed_entry(path) {
+        Listed::Entry(meta) => listed_as_link(path, &meta) || path_shows_link(path),
+        Listed::Absent | Listed::Unlistable => true,
+    }
+}
+
+/// Whether the entry at `path`, whose metadata as its folder's listing gives
+/// it (not followed) is `meta`, moves only as a link ([`link_by_probes`]).
+fn listed_as_link(path: &Path, meta: &fs::Metadata) -> bool {
+    #[cfg(test)]
+    if let Some(read) = readings(path) {
+        return link_by_probes(read.listing.0, read.listing.1, || read.handle);
+    }
+    link_by_probes(meta.file_type().is_symlink(), reparse_point(meta), || {
+        handle_probe(path)
+    })
+}
+
+/// A test's stand-in for the three looks at an entry: what its folder's
+/// listing says and what a look by its own name says (each: listed as a
+/// symbolic link, with the reparse attribute), and what a handle to it
+/// itself reads ([`attribute_tag`]).
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+struct Readings {
+    listing: (bool, bool),
+    path: (bool, bool),
+    handle: Option<(u32, u32)>,
+}
+
+/// What a test makes the looks at `path` read; `None`: the disk.
+#[cfg(test)]
+type ProbeHook = Box<dyn Fn(&Path) -> Option<Readings>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: what [`listed_as_link`] and [`path_shows_link`] read instead.
+    static LINK_PROBES: std::cell::RefCell<Option<ProbeHook>> = std::cell::RefCell::new(None);
+}
+
+/// What [`LINK_PROBES`] makes the looks at `path` read, if a test set it.
+#[cfg(test)]
+fn readings(path: &Path) -> Option<Readings> {
+    LINK_PROBES.with(|hook| hook.borrow().as_ref().and_then(|probe| probe(path)))
+}
+
+/// Whether an entry moves only as a link, by what was found about it:
+/// whether its own metadata says it is a symbolic link (`listed_symlink`) or
+/// has the reparse attribute (`listed_reparse`), and `handle`, the
+/// attributes and reparse tag read through a handle to it itself, asked only
+/// when needed. Listed as a symbolic link (on Windows also a junction), it is
+/// a link whatever the handle says: a system that follows the name when it
+/// opens it reads what it points to there. With the reparse attribute but
+/// not listed as one, it is the file itself only when the handle shows the
+/// reparse attribute too and a tag that names no other file or folder (a
+/// cloud placeholder, deduplicated or compressed by Windows); a handle that
+/// shows no reparse point, or can't be read, leaves it a link. Without
+/// either, it is no link.
+fn link_by_probes(
+    listed_symlink: bool,
+    listed_reparse: bool,
+    handle: impl FnOnce() -> Option<(u32, u32)>,
+) -> bool {
+    if listed_symlink {
+        return true;
+    }
+    if !listed_reparse {
+        return false;
+    }
+    !handle().is_some_and(|(attributes, tag)| {
+        attributes & REPARSE_POINT_ATTRIBUTE != 0 && tag & NAME_SURROGATE_BIT == 0
+    })
+}
+
+/// The attributes and reparse tag read through a handle to what is at
+/// `path` itself ([`attribute_tag`]), `None` when it can't be opened or read.
+#[cfg(windows)]
+fn handle_probe(path: &Path) -> Option<(u32, u32)> {
+    attribute_tag(&open_no_follow(path, 0).ok()?)
+}
+
+/// Off Windows there are no reparse points, so this is never asked.
+#[cfg(not(windows))]
+fn handle_probe(_: &Path) -> Option<(u32, u32)> {
+    None
+}
+
+/// The attributes and reparse tag of what the open handle `file` is
+/// (`GetFileInformationByHandleEx` with `FileAttributeTagInfo`), `None` when
+/// they can't be read.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn attribute_tag(file: &fs::File) -> Option<(u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+    };
+    let mut info = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    let size = u32::try_from(std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>()).ok()?;
+    // SAFETY: the handle is open for as long as `file` lives, and `info` is
+    // a valid place of `size` bytes for the call to write its answer.
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    (read != 0).then_some((info.FileAttributes, info.ReparseTag))
+}
+
+/// `FILE_ATTRIBUTE_REPARSE_POINT` of the Win32 file attributes.
+const REPARSE_POINT_ATTRIBUTE: u32 = 0x0000_0400;
+
+/// The bit of a reparse tag that says the reparse point names another file
+/// or folder (`IsReparseTagNameSurrogate`): set for symbolic links and
+/// junctions (mount points), not for cloud placeholders, deduplicated or
+/// compressed files.
+const NAME_SURROGATE_BIT: u32 = 0x2000_0000;
+
+/// Whether attributes and reparse tag `read` ([`attribute_tag`]) are those
+/// of a reparse point that names another file or folder. Unreadable is taken
+/// for one, so it is refused rather than moved as a file.
+#[cfg(any(windows, test))]
+fn name_surrogate(read: Option<(u32, u32)>) -> bool {
+    read.is_none_or(|(attributes, tag)| {
+        attributes & REPARSE_POINT_ATTRIBUTE != 0 && tag & NAME_SURROGATE_BIT != 0
+    })
+}
+
+/// Whether what is at `path` itself is a normal file: not a folder, not a
+/// link ([`is_link`]). `false` when nothing is there.
+///
+/// # Errors
+///
+/// When it can't be looked at.
+fn normal_file(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_file() && !is_link(&meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(annotate(e, "inspect", path)),
+    }
 }
 
 /// Where a [`switch`] or [`revert`] keeps its plan while it runs:
@@ -1494,17 +2056,31 @@ fn is_anti_cheat(relative: &str) -> bool {
 /// saves `ShotNNNNN.png`.
 const DEMOS_AND_SCREENSHOTS: [&str; 2] = ["Demos/", "System/Screenshots/"];
 
+/// The file name ending of a demo, compared without regard to ASCII case:
+/// the game's `demorec` command writes one wherever it is told to, `System/`
+/// when no folder is named.
+const DEMO_ENDING: &str = ".dem";
+
 /// Whether the file at `relative` (a `/`-separated path from the tree's root)
-/// is one of the player's demos or screenshots: anywhere inside one of
-/// [`DEMOS_AND_SCREENSHOTS`], compared without regard to ASCII case. The
-/// launcher never deletes these (see the module notes).
-fn is_demo_or_screenshot(relative: &str) -> bool {
-    DEMOS_AND_SCREENSHOTS.iter().any(|folder| {
+/// is one of the player's recordings by its path: anywhere inside one of
+/// [`DEMOS_AND_SCREENSHOTS`], or named with [`DEMO_ENDING`] anywhere in the
+/// tree, compared without regard to ASCII case. The launcher never deletes
+/// these (see the module notes); only a normal file is carried as one
+/// ([`normal_file`]), which the caller looks at.
+fn is_recording(relative: &str) -> bool {
+    let in_folder = DEMOS_AND_SCREENSHOTS.iter().any(|folder| {
         relative.len() > folder.len()
             && relative
                 .get(..folder.len())
                 .is_some_and(|start| start.eq_ignore_ascii_case(folder))
-    })
+    });
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let demo = name
+        .len()
+        .checked_sub(DEMO_ENDING.len())
+        .and_then(|start| name.get(start..))
+        .is_some_and(|ending| ending.eq_ignore_ascii_case(DEMO_ENDING));
+    in_folder || demo
 }
 
 /// The folders an operation moves trees between, under one install root.
@@ -1691,6 +2267,29 @@ where
     // The previous build a switch replaces is the one the player agreed to,
     // asked before its demos and screenshots move or anything else changes.
     agreed(root, replaced, may)?;
+    // A clean tree gets only the player's recordings on its way in. On its
+    // way out the rest of what the player made on it is set aside in
+    // `kept`, so the tree left at `game.new` holds only its build and the
+    // tree gone back to stays as it was. The plan goes into the journal
+    // like any other.
+    let scope = match operation {
+        Operation::Switch if new_record.clean_install => Scope::Recordings,
+        Operation::Revert if old_record.clean_install => Scope::SetAside,
+        Operation::Switch | Operation::Revert => Scope::Everything,
+    };
+    // Every link this operation moves has to be one the launcher can move
+    // aside as the link itself, asked before anything changes or the
+    // journal is written: the links of the tree in use it carries or keeps,
+    // and those of the tree in `outgoing`, which is deleted once it is done.
+    links_carried_movable(root, game, &old_record, incoming, scope)
+        .and_then(|()| {
+            if leftover {
+                links_movable(outgoing)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(SwitchError::NotStarted)?;
     // Whether the previous build to replace is still the one agreed to,
     // asked again right before each try of each move out of it; `changed`
     // remembers a no. PG's list is asked last, right before the move.
@@ -1774,16 +2373,6 @@ where
         }
         salvaged?;
     }
-    // A clean tree gets only the player's demos and screenshots on its way
-    // in. On its way out the rest of what the player made on it is set
-    // aside in `kept`, so the tree left at `game.new` holds only its build
-    // and the tree gone back to stays as it was. The plan goes into the
-    // journal like any other.
-    let scope = match operation {
-        Operation::Switch if new_record.clean_install => Scope::DemosAndScreenshots,
-        Operation::Revert if old_record.clean_install => Scope::SetAside,
-        Operation::Switch | Operation::Revert => Scope::Everything,
-    };
     let plan = plan(root, game, Some(&old_record), Some(incoming), scope)
         .map_err(SwitchError::NotStarted)?;
     let note = NoteChange::of(root, operation);
@@ -1867,6 +2456,22 @@ where
             })
         }
         Err(error) => {
+            // A link the carry moved as something else (what it points to)
+            // is left where it is: undoing would move that on with the tree
+            // it is in. The journal stays, so nothing is deleted until the
+            // player has put it back and the next start finishes the job.
+            if is_misplaced_link(&error) {
+                return Err(SwitchError::NotRestored {
+                    error,
+                    rollback: io::Error::other(
+                        "nothing was moved back, so that nothing of the link or of what it \
+                         points to is lost",
+                    ),
+                    previous: trees.outgoing.clone(),
+                    incoming: trees.game.clone(),
+                    stranded: done.carried.into_iter().map(|(_, to)| to).collect(),
+                });
+            }
             let error = roll_back(error, &trees, done, &mut rename);
             if changed.get() {
                 // Nothing of the tree at `outgoing` moved: it is not the one
@@ -1965,7 +2570,7 @@ fn clear_displaced(root: &Path) -> Result<(), SwitchError> {
         remove_mark(&mark);
         return Ok(());
     }
-    delete_marked(&dir).map_err(SwitchError::Discard)?;
+    delete_marked(root, &dir, &mut move_entry).map_err(SwitchError::Discard)?;
     remove_mark(&mark);
     Ok(())
 }
@@ -2092,6 +2697,16 @@ struct Move {
     to: PathBuf,
     /// Whether it is kept aside because it can't go to its own path.
     kept: bool,
+    /// Whether it moves as one of the player's recordings, which moves only
+    /// as a normal file ([`normal_file`]): looked at again inside each try
+    /// of its move ([`carry`]). Planned only where recordings are picked
+    /// out ([`Scope::Recordings`], [`Scope::SetAside`]); a move of
+    /// [`Scope::Everything`] moves whatever is there, as it is.
+    recording: bool,
+    /// Whether its folder's listing said it is a link when the move was
+    /// planned ([`Entry::link`]): it moves, and is put back, only as the
+    /// link itself ([`Moving::Link`]).
+    link: bool,
 }
 
 impl Move {
@@ -2134,12 +2749,12 @@ struct Plan {
 enum Scope {
     /// All of them.
     Everything,
-    /// Only the demos and screenshots (see [`is_demo_or_screenshot`]).
-    DemosAndScreenshots,
-    /// The demos and screenshots carried; every other file of the player's
-    /// kept in a folder of [`kept_dir`] of its own, named after the tree
-    /// (`<tag>-clean-reinstall-<n>`), whatever the incoming tree has. A
-    /// settings file still exactly as the preset placed it
+    /// Only the recordings (see [`is_recording`]) that are normal files.
+    Recordings,
+    /// The recordings that are normal files carried; every other file of
+    /// the player's kept in a folder of [`kept_dir`] of its own, named after
+    /// the tree (`<tag>-clean-reinstall-<n>`), whatever the incoming tree
+    /// has. A settings file still exactly as the preset placed it
     /// ([`BuildRecord::placed_as_is`]) is the launcher's and stays.
     SetAside,
 }
@@ -2147,7 +2762,7 @@ enum Scope {
 /// Work out which of the player's files in the tree at `current` go into the
 /// tree at `incoming`, and where. The player's files are the ones `record`
 /// does not own (all of them without a record), but the record itself and,
-/// but for [`Scope::DemosAndScreenshots`], the anti-cheat's. The ones that
+/// but for [`Scope::Recordings`], the anti-cheat's. The ones that
 /// can't go to their own path, all of them when there is no `incoming`, and
 /// those [`Scope::SetAside`] does not carry are kept in [`kept_dir`] under
 /// `root`.
@@ -2182,22 +2797,28 @@ fn plan(
     let tag = record.map_or("", |record| record.tag.as_str());
     let stem = match scope {
         Scope::SetAside => format!("{tag}-clean-reinstall"),
-        Scope::Everything | Scope::DemosAndScreenshots => tag.to_string(),
+        Scope::Everything | Scope::Recordings => tag.to_string(),
     };
     let mut kept = KeptFolders::new(kept_dir(root), &stem);
     let mut plan = Plan::default();
     // The launcher's notes of what it placed, read once for the whole walk.
     let noted = match scope {
         Scope::SetAside => super::record::noted_in(current),
-        Scope::Everything | Scope::DemosAndScreenshots => Default::default(),
+        Scope::Everything | Scope::Recordings => Default::default(),
     };
     for file in walk(current)?.files {
         if is_launcher_marker(&file.key) {
             continue;
         }
-        // Only demos and screenshots: any other file is not even looked at,
-        // so a build file that can't be read stops nothing.
-        if scope == Scope::DemosAndScreenshots && !is_demo_or_screenshot(&file.key) {
+        // Where recordings are picked out, a recording is a normal file at a
+        // recording's path; a link there, even to one, is not.
+        let recording = scope != Scope::Everything
+            && is_recording(&file.key)
+            && !file.link
+            && normal_file(&current.join(&file.path))?;
+        // Only recordings: any other file is not even looked at, so a build
+        // file that can't be read stops nothing.
+        if scope == Scope::Recordings && !recording {
             continue;
         }
         if let Some(record) = record {
@@ -2207,18 +2828,18 @@ fn plan(
             // Set aside only what the player made: a settings file still
             // exactly as the launcher placed it stays with its build.
             if scope == Scope::SetAside
-                && !is_demo_or_screenshot(&file.key)
+                && !recording
                 && record.placed_as_noted(&noted, current, &file.key)?
             {
                 continue;
             }
         }
-        if is_anti_cheat(&file.key) {
+        if !recording && is_anti_cheat(&file.key) {
             plan.anti_cheat_dropped += 1;
             continue;
         }
         // Whether the file may go into the incoming tree at all.
-        let carried = scope != Scope::SetAside || is_demo_or_screenshot(&file.key);
+        let carried = scope != Scope::SetAside || recording;
         let mut displacing = None;
         // The player's copy of a rewritten file wins over the incoming
         // build's own copy as built, which is the launcher's, not the
@@ -2251,12 +2872,16 @@ fn plan(
                     from: file.path,
                     to,
                     kept: false,
+                    recording,
+                    link: file.link,
                 }
             }
             None => Move {
                 to: kept.place(&file.path, &file.key)?,
                 from: file.path,
                 kept: true,
+                recording,
+                link: file.link,
             },
         };
         plan.moves.push(planned);
@@ -2381,6 +3006,9 @@ struct Done {
     moved_aside: bool,
     /// The incoming tree has been renamed to `<root>/game`.
     moved_in: bool,
+    /// Where each of `carried` that is a link is now: undone, it moves back
+    /// only as the link itself.
+    links: HashSet<PathBuf>,
     /// `(where it was, where it is)` of every carried or kept file, in
     /// order.
     carried: Vec<(PathBuf, PathBuf)>,
@@ -2457,7 +3085,9 @@ where
 /// Carry the planned files from the tree at `from_tree` into `to_tree`, or
 /// keep them in [`kept_dir`] under `root`. No file is moved out of or into a
 /// folder that is a link or junction ([`links`]): the move that would is an
-/// error, as on a locked file.
+/// error, as on a locked file. A recording ([`Move::recording`]) moves only
+/// while it is a normal file: while it moves, every try of [`move_once`]
+/// looks at it as the last thing before the move ([`MovingGuard`]).
 fn carry<F>(
     from_tree: &Path,
     to_tree: &Path,
@@ -2476,9 +3106,118 @@ where
         } else {
             "carry over your file"
         };
+        let from = from_tree.join(&planned.from);
+        // A link, by its folder's listing when the move was planned, moves
+        // only as itself: shown to be the link before it moves (again inside
+        // each try, [`move_once`]), and found at its new place as the link
+        // afterwards ([`kept_as_link`]).
+        let identity = if planned.link {
+            Some(link_itself(&from)?)
+        } else {
+            None
+        };
+        let _moving = MovingGuard::start(match (planned.link, planned.recording) {
+            (true, _) => Moving::Link,
+            (false, true) => Moving::Recording,
+            (false, false) => Moving::Anything,
+        });
         move_one(from_tree, &planned.from, base, &to_rel, step, done, rename)?;
+        if let Some(identity) = identity {
+            let at = base.join(&to_rel);
+            done.links.insert(at.clone());
+            kept_as_link(&from, &at, &identity).map_err(misplaced_link)?;
+        }
     }
     Ok(())
+}
+
+/// The marker of a link a carry moved as something else ([`kept_as_link`]
+/// failed): the operation stops there rather than undo ([`replace_listed`]).
+#[derive(Debug)]
+struct MisplacedLink(io::Error);
+
+impl std::fmt::Display for MisplacedLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for MisplacedLink {}
+
+/// `e`, marked as a [`MisplacedLink`].
+fn misplaced_link(e: io::Error) -> io::Error {
+    io::Error::other(MisplacedLink(e))
+}
+
+/// Whether `e` is a [`MisplacedLink`].
+fn is_misplaced_link(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<MisplacedLink>())
+}
+
+/// Refuse an operation whose carry would move a link of the tree in use at
+/// `game` (whose record is `record`) that the launcher can't move aside as
+/// the link itself ([`link_itself`]): the links among the moves `scope`
+/// plans into the tree at `incoming` or into [`kept_dir`] under `root`.
+/// Only reads; asked before anything of the operation changes. Recordings
+/// moved into the game in use later are normal files, never links.
+fn links_carried_movable(
+    root: &Path,
+    game: &Path,
+    record: &BuildRecord,
+    incoming: &Path,
+    scope: Scope,
+) -> io::Result<()> {
+    plan(root, game, Some(record), Some(incoming), scope)?
+        .moves
+        .iter()
+        .filter(|planned| planned.link)
+        .try_for_each(|planned| link_itself(&game.join(&planned.from)).map(|_| ()))
+}
+
+/// What the move [`move_once`] tries now is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moving {
+    /// Anything: moved as it is.
+    Anything,
+    /// A recording, which moves only while it is a normal file ([`carry`]).
+    Recording,
+    /// A link by its folder's listing, which moves only as the link itself
+    /// ([`move_link_once`]).
+    Link,
+}
+
+thread_local! {
+    /// What the move [`move_once`] tries now is of. Set by [`MovingGuard`].
+    static MOVING: std::cell::Cell<Moving> = const { std::cell::Cell::new(Moving::Anything) };
+}
+
+/// While it lives, [`MOVING`] says what the move being made is of; dropped
+/// (a panic too), it says what it said before.
+struct MovingGuard(Moving);
+
+impl MovingGuard {
+    fn start(moving: Moving) -> Self {
+        Self(MOVING.with(|now| now.replace(moving)))
+    }
+}
+
+impl Drop for MovingGuard {
+    fn drop(&mut self) {
+        MOVING.with(|now| now.set(self.0));
+    }
+}
+
+/// Refuse to move the recording at `path` unless it is still a normal file
+/// ([`normal_file`]): a link put in its place is neither moved nor followed.
+fn still_normal(path: &Path) -> io::Result<()> {
+    if normal_file(path)? {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it is not a normal file any more, so it was not moved",
+        ))
+    }
 }
 
 /// Undo an operation that failed with `error` after the steps in `done`, and
@@ -2490,6 +3229,11 @@ where
     F: FnMut(&Path, &Path) -> io::Result<()>,
 {
     for (i, (from, to)) in done.carried.iter().enumerate().rev() {
+        let _moving = MovingGuard::start(if done.links.contains(to) {
+            Moving::Link
+        } else {
+            Moving::Anything
+        });
         if let Err(e) = rename(to, from) {
             return SwitchError::NotRestored {
                 error,
@@ -2786,6 +3530,11 @@ where
             .filter(|(_, carried)| **carried)
         {
             let dest = planned.destination(next, root);
+            let _moving = MovingGuard::start(if planned.link {
+                Moving::Link
+            } else {
+                Moving::Anything
+            });
             rename(&dest, &previous.join(&planned.from))
                 .map_err(|e| failed(annotate(e, "put your file back", &dest)))?;
         }
@@ -2886,6 +3635,9 @@ fn kept_folder(root: &Path, moves: &[Move]) -> Option<PathBuf> {
 struct Entry {
     path: PathBuf,
     key: String,
+    /// Whether its folder's listing says it is a link ([`listed_as_link`]),
+    /// read once when the tree is listed; always `false` for a folder.
+    link: bool,
 }
 
 /// Every file and folder of a tree, files sorted by key.
@@ -2895,7 +3647,10 @@ struct Listing {
     dirs: Vec<Entry>,
 }
 
-/// List the tree at `tree`. Symbolic links are listed as files, not followed.
+/// List the tree at `tree`. Whether an entry is a link is read from its
+/// folder's listing ([`listed_as_link`]), the one look every system answers
+/// as itself (some open a link's own name as what it points to); a link is
+/// listed as a file and never walked into.
 fn walk(tree: &Path) -> io::Result<Listing> {
     let mut listing = Listing::default();
     let mut pending = vec![(PathBuf::new(), String::new())];
@@ -2904,19 +3659,23 @@ fn walk(tree: &Path) -> io::Result<Listing> {
         let entries = fs::read_dir(&dir).map_err(|e| annotate(e, "list folder", &dir))?;
         for entry in entries {
             let entry = entry.map_err(|e| annotate(e, "list folder", &dir))?;
-            let file_type = entry
-                .file_type()
+            // The listing's own metadata: a link is not followed.
+            let meta = entry
+                .metadata()
                 .map_err(|e| annotate(e, "inspect", &entry.path()))?;
             let name = entry.file_name();
+            let path = rel.join(&name);
+            let link = listed_as_link(&tree.join(&path), &meta);
             let child = Entry {
-                path: rel.join(&name),
+                path,
                 key: if key.is_empty() {
                     name.to_string_lossy().into_owned()
                 } else {
                     format!("{key}/{}", name.to_string_lossy())
                 },
+                link,
             };
-            if file_type.is_dir() {
+            if !link && meta.is_dir() {
                 pending.push((child.path.clone(), child.key.clone()));
                 listing.dirs.push(child);
             } else {
@@ -2951,14 +3710,7 @@ where
         source,
     };
     let record = BuildRecord::load(tree).ok();
-    let plan = plan(
-        root,
-        tree,
-        record.as_ref(),
-        live,
-        Scope::DemosAndScreenshots,
-    )
-    .map_err(failed)?;
+    let plan = plan(root, tree, record.as_ref(), live, Scope::Recordings).map_err(failed)?;
     // The game in use gets files: asked again after the walk.
     if live.is_some() {
         still()?;
@@ -2989,6 +3741,9 @@ fn retire<F>(
 where
     F: FnMut(&Path, &Path) -> io::Result<()>,
 {
+    // Before anything of the deletion starts: a tree refused for its links
+    // stays where it is, its recordings in it.
+    links_movable(tree).map_err(SwitchError::Discard)?;
     clear_retired(root, live, rename, still)?;
     salvage(root, tree, live, rename, still)?;
     still()?;
@@ -3029,7 +3784,7 @@ where
         });
     }
     salvage(root, &retired, live, rename, still)?;
-    delete_marked(&retired).map_err(SwitchError::Discard)?;
+    delete_marked(root, &retired, rename).map_err(SwitchError::Discard)?;
     remove_mark(&mark);
     Ok(())
 }
@@ -3136,20 +3891,36 @@ fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
 /// since. A taken name is an error of kind [`io::ErrorKind::AlreadyExists`],
 /// which is not retried.
 fn move_once(from: &Path, to: &Path) -> io::Result<()> {
+    match MOVING.with(std::cell::Cell::get) {
+        Moving::Recording => still_normal(from)?,
+        Moving::Link => return move_link_once(from, to),
+        Moving::Anything => {}
+    }
+    // What its folder's listing said when the move was planned decides; a
+    // name that shows a link when looked at itself moves as one too.
+    if path_shows_link(from) {
+        return move_link_once(from, to);
+    }
     let tree = fs::symlink_metadata(from).is_ok_and(|meta| meta.file_type().is_dir());
     if tree {
         fs::rename(from, to)
     } else if no_replace::move_to_free_name(from, to)? {
         Ok(())
     } else {
-        Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!(
-                "there is already a file at {}, so both files were left as they are",
-                to.display()
-            ),
-        ))
+        Err(taken(to))
     }
+}
+
+/// The error of a move that found `to` taken: of kind
+/// [`io::ErrorKind::AlreadyExists`], which is not retried.
+fn taken(to: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!(
+            "there is already a file at {}, so both files were left as they are",
+            to.display()
+        ),
+    )
 }
 
 /// The plan of a [`switch`] or [`revert`] in progress, kept at
@@ -3196,6 +3967,16 @@ struct PlannedMove {
     to: String,
     /// Whether it is kept aside rather than carried.
     kept: bool,
+    /// Whether it moves as a recording, only while it is a normal file
+    /// ([`Move::recording`]). Missing in a journal written before this was,
+    /// whose moves are not looked at that way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recording: bool,
+    /// Whether it moves as a link ([`Move::link`]). Missing in a journal
+    /// written before this was, whose moves are taken for links only when
+    /// their own names show one ([`path_shows_link`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    link: bool,
 }
 
 impl Journal {
@@ -3219,6 +4000,8 @@ impl Journal {
                     from: slash_path(&planned.from)?,
                     to: slash_path(&planned.to)?,
                     kept: planned.kept,
+                    recording: planned.recording,
+                    link: planned.link,
                 })
             })
             .collect::<io::Result<_>>()?;
@@ -3319,6 +4102,8 @@ impl Journal {
                     from,
                     to,
                     kept: planned.kept,
+                    recording: planned.recording,
+                    link: planned.link,
                 })
             })
             .collect()
@@ -6285,7 +7070,7 @@ mod tests {
             assert!(!journal.moves.is_empty());
             for planned in &journal.moves {
                 assert!(
-                    is_demo_or_screenshot(&planned.from) || planned.kept,
+                    is_recording(&planned.from) || planned.kept,
                     "{}",
                     planned.from
                 );
@@ -6400,25 +7185,34 @@ mod tests {
     // ---- demos and screenshots are never deleted ----
 
     #[test]
-    fn demos_and_screenshots_are_told_by_their_folders() {
+    fn recordings_are_told_by_their_folders_and_by_the_demo_ending() {
         for name in [
             "Demos/match.dem",
             "demos/Cup/final.dem",
+            "Demos/notes.txt",
             "System/Screenshots/Shot00001.png",
             "SYSTEM/screenshots/old.bmp",
+            "System/foo.dem",
+            "Maps/sub/x.DEM",
+            "DemosOld/match.dem",
+            "Maps/Demos/match.dem",
+            "top.Dem",
         ] {
-            assert!(is_demo_or_screenshot(name), "{name}");
+            assert!(is_recording(name), "{name}");
         }
         for name in [
             "Demos",
             "Demos/",
-            "DemosOld/match.dem",
-            "Maps/Demos/match.dem",
             "System/Shot00001.png",
             "System/ScreenshotsOld/Shot00001.png",
             "System/Screenshots",
+            "System/foo.demo",
+            "System/foo.dem.bak",
+            "System/foodem",
+            "dem",
+            "System/é.de",
         ] {
-            assert!(!is_demo_or_screenshot(name), "{name}");
+            assert!(!is_recording(name), "{name}");
         }
     }
 
@@ -7531,5 +8325,1258 @@ mod tests {
             assert!(journal_path(root).exists());
             assert_eq!(recover_with(root, move_entry).unwrap(), done);
         }
+    }
+
+    // ---- demos anywhere, and links in a tree being deleted ----
+
+    /// Demos the game's `demorec` writes outside `Demos/`, with contents no
+    /// other file has.
+    fn stray_demos() -> Vec<(String, String)> {
+        [
+            ("System/foo.dem", "recorded with demorec"),
+            ("Maps/sub/x.DEM", "a demo kept among the maps"),
+        ]
+        .map(|(path, content)| (path.to_string(), content.to_string()))
+        .to_vec()
+    }
+
+    #[test]
+    fn demos_anywhere_outlive_a_clean_reinstall_and_deleting_the_previous_build() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        reinstall_staged(root);
+        let demos = stray_demos();
+        put_files(&game_dir(root), &demos);
+
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        assert_in_game_once(root, &demos, "reinstalled");
+        // One left in the previous build, as an earlier launcher left it.
+        let left = vec![(
+            "System/left.dem".to_string(),
+            "a demo left in the previous build".to_string(),
+        )];
+        put_files(&old_dir(root), &left);
+
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        assert_in_game_once(root, &[demos, left].concat(), "previous build deleted");
+    }
+
+    /// [`reinstall_staged`] with [`stray_demos`] in the game in use.
+    fn reinstall_staged_with_stray_demos(root: &Path) {
+        reinstall_staged(root);
+        put_files(&game_dir(root), &stray_demos());
+    }
+
+    #[test]
+    fn a_reinstall_with_stray_demos_killed_at_any_step_is_put_in_order() {
+        kill_clean_at_every_step(reinstall_staged_with_stray_demos, Operation::Switch);
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        reinstall_staged_with_stray_demos(root);
+        replace(root, Operation::Switch, move_entry).unwrap();
+        assert_in_game_once(root, &stray_demos(), "reinstalled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_recordings_are_not_carried_and_their_targets_stay_as_they_are() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        reinstall_staged(root);
+        let outside = tempfile::tempdir().unwrap();
+        let demo = outside.path().join("real.dem");
+        let shot = outside.path().join("shot.png");
+        fs::write(&demo, "a demo kept somewhere else").unwrap();
+        fs::write(&shot, "a screenshot kept somewhere else").unwrap();
+        symlink(&demo, game_dir(root).join("System/linked.dem")).unwrap();
+        fs::create_dir_all(game_dir(root).join("Demos")).unwrap();
+        symlink(&shot, game_dir(root).join("Demos/link.png")).unwrap();
+        let links = [("System/linked.dem", &demo), ("Demos/link.png", &shot)];
+
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        for (link, _) in links {
+            assert!(
+                fs::symlink_metadata(game_dir(root).join(link)).is_err(),
+                "{link}"
+            );
+            assert!(
+                fs::symlink_metadata(old_dir(root).join(link))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{link}"
+            );
+        }
+        assert!(!kept_dir(root).exists());
+
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        for (link, target) in links {
+            assert!(
+                fs::symlink_metadata(game_dir(root).join(link)).is_err(),
+                "{link}"
+            );
+            let kept = kept_dir(root).join("v469e-1").join(link);
+            assert!(
+                fs::symlink_metadata(&kept)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{link}"
+            );
+            assert_eq!(&fs::read_link(&kept).unwrap(), target, "{link}");
+        }
+        assert_eq!(read(&demo), "a demo kept somewhere else");
+        assert_eq!(read(&shot), "a screenshot kept somewhere else");
+    }
+
+    /// A demo replaced by a link between one try of its move and the next
+    /// is not moved: the switch is undone, the link stays where the demo
+    /// was, and what it points at is as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_demo_that_becomes_a_link_while_it_moves_is_not_carried() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        reinstall_staged(root);
+        put(&game_dir(root), "System/foo.dem", "recorded with demorec");
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("real.dem");
+        fs::write(&target, "a demo kept somewhere else").unwrap();
+        // The game in use is `game.old` by the time its files move.
+        let demo = old_dir(root).join("System/foo.dem");
+        let mut swapped = false;
+        let rename = |from: &Path, to: &Path| {
+            if from == demo.as_path() && !swapped {
+                swapped = true;
+                fs::remove_file(from).unwrap();
+                std::os::unix::fs::symlink(&target, from).unwrap();
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            move_entry(from, to)
+        };
+        let err = replace(root, Operation::Switch, rename).unwrap_err();
+        assert!(matches!(err, SwitchError::RolledBack(_)), "{err}");
+        assert!(err.to_string().contains("foo.dem"), "{err}");
+        let at = game_dir(root).join("System/foo.dem");
+        assert!(fs::symlink_metadata(&at).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_link(&at).unwrap(), target);
+        assert!(fs::symlink_metadata(staging_dir(root).join("System/foo.dem")).is_err());
+        assert_eq!(read(&target), "a demo kept somewhere else");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_build_being_deleted_are_kept_as_links_and_their_targets_left_alone() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        put(outside.path(), "Music/song.umx", "the player's music");
+        put(outside.path(), "notes.txt", "the player's notes");
+        let old = old_dir(root);
+        let links = [
+            ("Music", outside.path().join("Music")),
+            ("System/Notes.txt", outside.path().join("notes.txt")),
+            // Relative, so it still leads to the file once the tree is
+            // moved to `game.retired`; one that leads nowhere is refused.
+            (
+                "SystemLocalized/Core.lnk",
+                PathBuf::from("../System/Core.dll"),
+            ),
+        ];
+        for (link, target) in &links {
+            symlink(target, old.join(link)).unwrap();
+        }
+        assert!(!kept_dir(root).exists());
+
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        for (link, target) in &links {
+            let kept = kept_dir(root).join("v469e-1").join(link);
+            assert!(
+                fs::symlink_metadata(&kept)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{link}"
+            );
+            assert_eq!(&fs::read_link(&kept).unwrap(), target, "{link}");
+        }
+        assert_eq!(
+            read(&outside.path().join("Music/song.umx")),
+            "the player's music"
+        );
+        assert_eq!(
+            read(&outside.path().join("notes.txt")),
+            "the player's notes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_cannot_be_kept_stops_the_deletion_and_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        put(outside.path(), "Music/song.umx", "the player's music");
+        std::os::unix::fs::symlink(outside.path().join("Music"), old_dir(root).join("Music"))
+            .unwrap();
+
+        let err = discard_old_with(root, |from: &Path, to: &Path| {
+            if from.ends_with("Music") {
+                Err(io::Error::other("injected failure"))
+            } else {
+                move_entry(from, to)
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(err, SwitchError::Discard(_)), "{err}");
+        assert!(
+            err.to_string()
+                .contains(&retired_dir(root).join("Music").display().to_string()),
+            "{err}"
+        );
+        // Nothing of the tree is deleted, and the link is where it was.
+        assert_eq!(BuildRecord::load(&retired_dir(root)).unwrap().tag, "v469e");
+        assert!(retired_dir(root).join("System/Core.dll").is_file());
+        assert!(fs::symlink_metadata(retired_dir(root).join("Music"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            read(&outside.path().join("Music/song.umx")),
+            "the player's music"
+        );
+
+        // The next run finishes it.
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!retired_dir(root).exists());
+        assert!(fs::symlink_metadata(kept_dir(root).join("v469e-1/Music"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            read(&outside.path().join("Music/song.umx")),
+            "the player's music"
+        );
+    }
+
+    /// A junction (made with `mklink /J`, which needs no privilege) in the
+    /// previous build is moved into `kept` as the junction itself; the folder
+    /// it points at and its file stay as they were.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_in_the_previous_build_is_kept_and_its_folder_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        put(outside.path(), "Music/song.umx", "the player's music");
+        let link = old_dir(root).join("Music");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path().join("Music"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!kept_dir(root).exists());
+
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        let kept = kept_dir(root).join("v469e-1").join("Music");
+        assert!(fs::symlink_metadata(&kept)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            read(&outside.path().join("Music/song.umx")),
+            "the player's music"
+        );
+        assert_eq!(names(&outside.path().join("Music")), ["song.umx"]);
+    }
+
+    /// A previous build (after an update from [`installed`]) holding
+    /// `Music`, a link to a folder outside the install with one file in it.
+    /// Returns that outside folder's parent.
+    #[cfg(unix)]
+    fn previous_build_with_linked_music(root: &Path) -> tempfile::TempDir {
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        put(outside.path(), "Music/song.umx", "the player's music");
+        std::os::unix::fs::symlink(outside.path().join("Music"), old_dir(root).join("Music"))
+            .unwrap();
+        outside
+    }
+
+    /// The tree waiting at `game.retired` is whole and still the launcher's
+    /// to delete: its record, its sentinel matching the note, and its link
+    /// `Music` pointing where it did.
+    #[cfg(unix)]
+    fn assert_retired_whole(root: &Path, outside: &Path, context: &str) {
+        let retired = retired_dir(root);
+        assert_eq!(
+            BuildRecord::load(&retired).unwrap().tag,
+            "v469e",
+            "{context}"
+        );
+        assert!(retired.join("System/Core.dll").is_file(), "{context}");
+        assert!(vouched(&retired, &retiring_mark(root)), "{context}");
+        assert_eq!(
+            fs::read_link(retired.join("Music")).unwrap(),
+            outside.join("Music"),
+            "{context}"
+        );
+    }
+
+    /// While it lives, [`link_identities`] reads `answer` for every path;
+    /// dropped (a failing test too), it reads the real identities again.
+    struct FakeIdentities;
+
+    impl FakeIdentities {
+        fn reading(answer: (Option<String>, Followed)) -> Self {
+            LINK_IDENTITIES.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_: &Path| answer.clone()));
+            });
+            Self
+        }
+    }
+
+    impl Drop for FakeIdentities {
+        fn drop(&mut self) {
+            LINK_IDENTITIES.with(|hook| *hook.borrow_mut() = None);
+        }
+    }
+
+    /// Identity reads a system that can't address a link itself gives: the
+    /// same both ways, its own unreadable, or what it leads to there but
+    /// unreadable.
+    #[cfg(unix)]
+    fn indistinct_identities() -> [(Option<String>, Followed); 3] {
+        let same = || "1:2:3".to_string();
+        [
+            (Some(same()), Followed::Identity(same())),
+            (None, Followed::Identity(same())),
+            (Some(same()), Followed::Unreadable),
+        ]
+    }
+
+    /// [`previous_build_with_linked_music`] with a demo and a screenshot
+    /// left in the previous build.
+    #[cfg(unix)]
+    fn previous_build_with_linked_music_and_recordings(
+        root: &Path,
+    ) -> (tempfile::TempDir, Vec<(String, String)>) {
+        let outside = previous_build_with_linked_music(root);
+        let left = demo_and_screenshot("left", 3);
+        put_files(&old_dir(root), &left);
+        (outside, left)
+    }
+
+    /// The refusal of a link the launcher can't move aside, as the error of
+    /// an operation that says `prefix`.
+    fn link_refusal(prefix: &str, link: &Path) -> String {
+        format!(
+            "{prefix} {} is a link the launcher can't move aside safely on this system. Remove \
+             that link yourself, then try again.",
+            link.display()
+        )
+    }
+
+    /// Where the system can't tell a link in the previous build from what
+    /// it points to, deleting that build is refused before anything of it
+    /// starts: it stays `game.old` with its note and its recordings, nothing
+    /// goes to `game.retired` or `kept`, and what the link points to is as
+    /// it was. Once the link is removed, the deletion goes through.
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_previous_build_with_a_link_it_cannot_move_aside_changes_nothing() {
+        for answer in indistinct_identities() {
+            let context = format!("{answer:?}");
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let (outside, left) = previous_build_with_linked_music_and_recordings(root);
+            let before = snapshot(root);
+            let note = fs::read(root.join(OLD_NOTE)).unwrap();
+            let link = old_dir(root).join("Music");
+
+            let err = {
+                let _fake = FakeIdentities::reading(answer);
+                crate::ut99::boundary::testing::guarded(root, discard_old).unwrap_err()
+            };
+            assert!(matches!(err, SwitchError::Discard(_)), "{context}: {err}");
+            assert_eq!(
+                err.to_string(),
+                link_refusal(
+                    "couldn't delete an old game build (the game in use was not changed):",
+                    &link
+                ),
+                "{context}"
+            );
+            assert_eq!(snapshot(root), before, "{context}");
+            assert_eq!(fs::read(root.join(OLD_NOTE)).unwrap(), note, "{context}");
+            assert!(!retired_dir(root).exists(), "{context}");
+            assert!(!kept_dir(root).exists(), "{context}");
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                outside.path().join("Music"),
+                "{context}"
+            );
+            assert_eq!(names(&outside.path().join("Music")), ["song.umx"]);
+
+            // The player removes the link: the deletion goes through.
+            fs::remove_file(&link).unwrap();
+            {
+                let _fake = FakeIdentities::reading(indistinct_identities()[0].clone());
+                crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+            }
+            assert!(!old_dir(root).exists(), "{context}");
+            assert!(!retired_dir(root).exists(), "{context}");
+            assert_in_game_once(root, &left, &context);
+            assert_eq!(
+                read(&outside.path().join("Music/song.umx")),
+                "the player's music"
+            );
+        }
+    }
+
+    /// After that refusal the previous build is still one to go back to.
+    #[cfg(unix)]
+    #[test]
+    fn a_previous_build_refused_for_its_link_can_still_be_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let (outside, left) = previous_build_with_linked_music_and_recordings(root);
+        let _fake = FakeIdentities::reading(indistinct_identities()[0].clone());
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap_err();
+        assert!(previous_build_now(root).unwrap().is_some());
+
+        crate::ut99::boundary::testing::guarded(root, revert).unwrap();
+        assert_eq!(BuildRecord::load(&game_dir(root)).unwrap().tag, "v469e");
+        assert_in_game_once(root, &left, "restored");
+        assert_eq!(
+            fs::read_link(game_dir(root).join("Music")).unwrap(),
+            outside.path().join("Music")
+        );
+        assert_eq!(names(&outside.path().join("Music")), ["song.umx"]);
+    }
+
+    /// A switch that would replace a previous build with a link the system
+    /// can't tell from what it points to is refused before its journal is
+    /// written: the game in use, the previous build with its note and
+    /// recordings, and the staged build all stay as they were.
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_replacing_a_previous_build_with_a_link_it_cannot_move_aside_changes_nothing() {
+        for answer in indistinct_identities() {
+            let context = format!("{answer:?}");
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let (outside, _left) = previous_build_with_linked_music_and_recordings(root);
+            build(&staging_dir(root), "v469g", NEW_OWNED, &[]);
+            let before = snapshot(root);
+            let note = fs::read(root.join(OLD_NOTE)).unwrap();
+
+            let err = {
+                let _fake = FakeIdentities::reading(answer);
+                crate::ut99::boundary::testing::guarded(root, switch).unwrap_err()
+            };
+            assert!(
+                matches!(err, SwitchError::NotStarted(_)),
+                "{context}: {err}"
+            );
+            assert_eq!(
+                err.to_string(),
+                link_refusal(
+                    "couldn't switch the game's files (the game in use was not changed):",
+                    &old_dir(root).join("Music")
+                ),
+                "{context}"
+            );
+            assert!(!journal_path(root).exists(), "{context}");
+            assert_eq!(snapshot(root), before, "{context}");
+            assert_eq!(fs::read(root.join(OLD_NOTE)).unwrap(), note, "{context}");
+            assert_eq!(names(&outside.path().join("Music")), ["song.umx"]);
+        }
+    }
+
+    /// A tree already at `game.retired` (left by an earlier run) whose link
+    /// the system can't tell from what it points to stays there whole, still
+    /// the launcher's to delete; the next run tries again.
+    #[cfg(unix)]
+    #[test]
+    fn a_retired_tree_with_a_link_it_cannot_move_aside_stays_for_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let outside = previous_build_with_linked_music(root);
+        mark_tree(&old_dir(root), &retiring_mark(root)).unwrap();
+        fs::rename(old_dir(root), retired_dir(root)).unwrap();
+        let link = retired_dir(root).join("Music");
+        let err = {
+            let _fake = FakeIdentities::reading(indistinct_identities()[0].clone());
+            crate::ut99::boundary::testing::guarded(root, discard_old).unwrap_err()
+        };
+        assert_eq!(
+            err.to_string(),
+            link_refusal(
+                "couldn't delete an old game build (the game in use was not changed):",
+                &link
+            )
+        );
+        assert!(!kept_dir(root).exists());
+        assert_retired_whole(root, outside.path(), "refused");
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!retired_dir(root).exists());
+        assert_eq!(
+            fs::read_link(kept_dir(root).join("v469e-1/Music")).unwrap(),
+            outside.path().join("Music")
+        );
+        assert_eq!(names(&outside.path().join("Music")), ["song.umx"]);
+    }
+
+    /// A move that said it moved the link but moved what it points to
+    /// instead (as Wine did with a Unix link) is caught: nothing is moved
+    /// back and nothing is deleted, the error says where the folder is now,
+    /// and its file is as it was. The tree stays the launcher's to delete;
+    /// the next run keeps the link, which leads nowhere now, and deletes it,
+    /// leaving the folder where the error said.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_move_that_moved_what_it_points_to_is_caught_and_nothing_is_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let outside = previous_build_with_linked_music(root);
+        let link = retired_dir(root).join("Music");
+        let err = discard_old_with(root, |from: &Path, to: &Path| {
+            if from == link.as_path() {
+                let target = fs::read_link(from)?;
+                return fs::rename(target, to);
+            }
+            move_entry(from, to)
+        })
+        .unwrap_err();
+        let landed = kept_dir(root).join("v469e-1/Music");
+        assert!(matches!(err, SwitchError::Discard(_)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "couldn't delete an old game build (the game in use was not changed): {} is a \
+                 link the launcher couldn't move aside: the link is still there, and what is \
+                 now at {} is not the link (most likely what it points to). Nothing was \
+                 deleted. Move that back to where the link points, remove the link yourself, \
+                 then try again.",
+                link.display(),
+                landed.display()
+            )
+        );
+        assert_retired_whole(root, outside.path(), "caught");
+        assert_eq!(read(&landed.join("song.umx")), "the player's music");
+        assert!(!outside.path().join("Music").exists());
+
+        // The next run keeps the link, which leads nowhere now, and deletes
+        // the tree; the folder stays where the error said.
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!retired_dir(root).exists());
+        assert_eq!(
+            fs::read_link(kept_dir(root).join("v469e-2/Music")).unwrap(),
+            outside.path().join("Music")
+        );
+        assert_eq!(read(&landed.join("song.umx")), "the player's music");
+    }
+
+    /// A move that said it moved the link but left it at neither place is
+    /// caught too, with nothing deleted.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_move_that_lost_the_link_is_caught_and_nothing_is_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let outside = previous_build_with_linked_music(root);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = retired_dir(root).join("Music");
+        let err = discard_old_with(root, |from: &Path, to: &Path| {
+            if from == link.as_path() {
+                return fs::rename(from, elsewhere.path().join("Music"));
+            }
+            move_entry(from, to)
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "couldn't delete an old game build (the game in use was not changed): {} is a \
+                 link the launcher couldn't move aside: it did not arrive at {}. Nothing was \
+                 deleted. Check both places, then try again.",
+                link.display(),
+                kept_dir(root).join("v469e-1/Music").display()
+            )
+        );
+        assert_eq!(BuildRecord::load(&retired_dir(root)).unwrap().tag, "v469e");
+        assert!(vouched(&retired_dir(root), &retiring_mark(root)));
+        assert_eq!(
+            read(&outside.path().join("Music/song.umx")),
+            "the player's music"
+        );
+    }
+
+    /// A symbolic link to a file in the previous build is moved into `kept`
+    /// as the link itself; the file stays as it was. Making one needs a
+    /// privilege (or Developer Mode): without it the test has nothing to
+    /// check and says so.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_symlink_in_the_previous_build_is_kept_and_its_file_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let notes = outside.path().join("notes.txt");
+        fs::write(&notes, "the player's notes").unwrap();
+        let link = old_dir(root).join("System/Notes.txt");
+        if let Err(e) = std::os::windows::fs::symlink_file(&notes, &link) {
+            eprintln!("skipped: can't make a file symlink here: {e}");
+            return;
+        }
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        let kept = kept_dir(root).join("v469e-1/System/Notes.txt");
+        assert!(fs::symlink_metadata(&kept)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&kept).unwrap(), notes);
+        assert_eq!(read(&notes), "the player's notes");
+    }
+
+    // ---- links among the player's files a switch carries ----
+
+    /// [`installed`] with `Music` in the game in use, a link to a folder
+    /// with one file in it, outside the trees (in `elsewhere` under the
+    /// install root, so a test that only gets the root can find it).
+    #[cfg(unix)]
+    fn installed_with_linked_music(root: &Path) {
+        installed(root);
+        put(root, "elsewhere/Music/song.umx", "the player's music");
+        std::os::unix::fs::symlink(root.join("elsewhere/Music"), game_dir(root).join("Music"))
+            .unwrap();
+    }
+
+    /// The link of [`installed_with_linked_music`] is at `at`, still a link
+    /// to the same folder, and that folder is as it was.
+    #[cfg(unix)]
+    fn assert_linked_music(root: &Path, at: &Path, context: &str) {
+        assert!(
+            fs::symlink_metadata(at).unwrap().file_type().is_symlink(),
+            "{context}"
+        );
+        assert_eq!(
+            fs::read_link(at).unwrap(),
+            root.join("elsewhere/Music"),
+            "{context}"
+        );
+        assert_eq!(
+            names(&root.join("elsewhere/Music")),
+            ["song.umx"],
+            "{context}"
+        );
+        assert_eq!(
+            read(&root.join("elsewhere/Music/song.umx")),
+            "the player's music",
+            "{context}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_carries_a_link_as_the_link_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed_with_linked_music(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        assert_linked_music(root, &game_dir(root).join("Music"), "updated");
+        assert!(fs::symlink_metadata(old_dir(root).join("Music")).is_err());
+        assert!(!kept_dir(root).exists());
+    }
+
+    /// An update whose carry would move a link the system can't tell from
+    /// what it points to is refused before its journal: both trees as they
+    /// were, nothing in `kept`.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_with_a_link_it_cannot_move_aside_changes_nothing() {
+        for answer in indistinct_identities() {
+            let context = format!("{answer:?}");
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            installed_with_linked_music(root);
+            let before = snapshot(root);
+            let err = {
+                let _fake = FakeIdentities::reading(answer);
+                crate::ut99::boundary::testing::guarded(root, switch).unwrap_err()
+            };
+            assert!(
+                matches!(err, SwitchError::NotStarted(_)),
+                "{context}: {err}"
+            );
+            assert_eq!(
+                err.to_string(),
+                link_refusal(
+                    "couldn't switch the game's files (the game in use was not changed):",
+                    &game_dir(root).join("Music")
+                ),
+                "{context}"
+            );
+            assert!(!journal_path(root).exists(), "{context}");
+            assert_eq!(snapshot(root), before, "{context}");
+            assert!(!kept_dir(root).exists(), "{context}");
+            assert_linked_music(root, &game_dir(root).join("Music"), &context);
+        }
+    }
+
+    /// A carry whose move said it moved the link but moved what it points
+    /// to instead is caught and the switch stops there, undoing nothing:
+    /// undoing would take that folder away with the new build. The journal
+    /// stays, so nothing is deleted, and recovery refuses until the player
+    /// has put the folder back; then it finishes the switch.
+    #[cfg(unix)]
+    #[test]
+    fn a_carry_that_moved_what_a_link_points_to_stops_with_nothing_lost() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed_with_linked_music(root);
+        let link = old_dir(root).join("Music");
+        let err = replace(root, Operation::Switch, |from: &Path, to: &Path| {
+            if from == link.as_path() {
+                return fs::rename(fs::read_link(from)?, to);
+            }
+            move_entry(from, to)
+        })
+        .unwrap_err();
+        let landed = game_dir(root).join("Music");
+        assert!(matches!(err, SwitchError::NotRestored { .. }), "{err}");
+        assert!(
+            err.to_string().contains(&format!(
+                "{} is a link the launcher couldn't move aside: the link is still there, and \
+                 what is now at {} is not the link",
+                link.display(),
+                landed.display()
+            )),
+            "{err}"
+        );
+        assert!(journal_path(root).exists());
+        assert_eq!(BuildRecord::load(&old_dir(root)).unwrap().tag, "v469e");
+        assert_eq!(BuildRecord::load(&game_dir(root)).unwrap().tag, "v469f");
+        assert_eq!(read(&landed.join("song.umx")), "the player's music");
+        assert_eq!(fs::read_link(&link).unwrap(), root.join("elsewhere/Music"));
+        // Nothing can be deleted while the journal is there, and recovery
+        // won't guess which of the two places is right.
+        assert!(matches!(
+            crate::ut99::boundary::testing::guarded(root, discard_old).unwrap_err(),
+            SwitchError::Interrupted { .. }
+        ));
+        assert!(matches!(
+            crate::ut99::boundary::testing::guarded(root, recover).unwrap_err(),
+            SwitchError::Unresolved { .. }
+        ));
+        assert_eq!(read(&landed.join("song.umx")), "the player's music");
+        // The player puts the folder back: recovery finishes the switch,
+        // carrying the link itself.
+        fs::rename(&landed, root.join("elsewhere/Music")).unwrap();
+        assert_eq!(
+            crate::ut99::boundary::testing::guarded(root, recover)
+                .unwrap()
+                .recovery,
+            Recovery::Finished(Operation::Switch)
+        );
+        assert_linked_music(root, &game_dir(root).join("Music"), "recovered");
+    }
+
+    /// An update with a carried link killed before each of its renames (and
+    /// before its journal is removed) is put in order by recovery, the link
+    /// moved only as itself; a failure after the link was carried undoes it
+    /// the same way.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_with_a_carried_link_killed_at_any_step_is_put_in_order() {
+        let before = install_snapshot(installed_with_linked_music);
+        let finished = install_snapshot(|root| {
+            installed_with_linked_music(root);
+            replace(root, Operation::Switch, move_entry).unwrap();
+        });
+        // 1 moves the game aside, 2 the new build in, then one per carry.
+        let moves = PLAYER.len() + 1;
+        for crash_at in 1..=moves + 2 {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            installed_with_linked_music(root);
+            crash(root, Operation::Switch, crash_at);
+            let context = format!("killed before rename #{crash_at}");
+            let (expected, want) = if crash_at <= 2 {
+                (Recovery::RolledBack(Operation::Switch), &before)
+            } else {
+                (Recovery::Finished(Operation::Switch), &finished)
+            };
+            assert_eq!(
+                crate::ut99::boundary::testing::guarded(root, recover)
+                    .unwrap()
+                    .recovery,
+                expected,
+                "{context}"
+            );
+            assert!(!journal_path(root).exists(), "{context}");
+            assert_eq!(&snapshot(root), want, "{context}");
+            assert_linked_music(root, &game_dir(root).join("Music"), &context);
+        }
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed_with_linked_music(root);
+        crash_before_removing_the_journal(root, Operation::Switch);
+        assert_eq!(
+            crate::ut99::boundary::testing::guarded(root, recover)
+                .unwrap()
+                .recovery,
+            Recovery::Finished(Operation::Switch)
+        );
+        assert_eq!(snapshot(root), finished);
+        assert_linked_music(root, &game_dir(root).join("Music"), "journal left");
+
+        // The last carry fails after the link was carried: undone, the link
+        // goes back as itself.
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed_with_linked_music(root);
+        let err = replace(root, Operation::Switch, failing_on(&[8])).unwrap_err();
+        assert!(matches!(err, SwitchError::RolledBack(_)), "{err}");
+        assert_eq!(snapshot(root), before);
+        assert_linked_music(root, &game_dir(root).join("Music"), "rolled back");
+    }
+
+    // ---- which reparse points move as links; links that lead nowhere ----
+
+    #[test]
+    fn only_reparse_points_that_name_another_file_move_as_links() {
+        let reparse = REPARSE_POINT_ATTRIBUTE;
+        for (what, read, link) in [
+            ("symbolic link", Some((reparse, 0xA000_000C)), true),
+            ("junction (mount point)", Some((reparse, 0xA000_0003)), true),
+            ("cloud placeholder", Some((reparse, 0x9000_001A)), false),
+            (
+                "cloud placeholder, other kind",
+                Some((reparse, 0x9000_601A)),
+                false,
+            ),
+            ("deduplicated file", Some((reparse, 0x8000_0013)), false),
+            (
+                "compressed by Windows (WOF)",
+                Some((reparse, 0x8000_0017)),
+                false,
+            ),
+            ("not a reparse point", Some((0x20, 0)), false),
+            ("tag unreadable", None, true),
+        ] {
+            assert_eq!(name_surrogate(read), link, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_listed_link_stays_a_link_and_only_a_shown_ordinary_reparse_point_is_not_one() {
+        let reparse = REPARSE_POINT_ATTRIBUTE;
+        let plain = Some((0x20, 0));
+        let cloud = Some((reparse, 0x9000_001A));
+        let junction = Some((reparse, 0xA000_0003));
+        for (what, symlink, listed_reparse, handle, link) in [
+            (
+                "listed as a link, the handle reads an ordinary file",
+                true,
+                true,
+                plain,
+                true,
+            ),
+            (
+                "listed as a link, the handle reads a cloud tag",
+                true,
+                true,
+                cloud,
+                true,
+            ),
+            (
+                "listed as a link, the handle can't be read",
+                true,
+                true,
+                None,
+                true,
+            ),
+            (
+                "reparse point, the handle reads no reparse point",
+                false,
+                true,
+                plain,
+                true,
+            ),
+            (
+                "reparse point, the handle can't be read",
+                false,
+                true,
+                None,
+                true,
+            ),
+            (
+                "reparse point, the handle reads a junction",
+                false,
+                true,
+                junction,
+                true,
+            ),
+            (
+                "reparse point, the handle reads a cloud tag",
+                false,
+                true,
+                cloud,
+                false,
+            ),
+        ] {
+            assert_eq!(
+                link_by_probes(symlink, listed_reparse, || handle),
+                link,
+                "{what}"
+            );
+        }
+        // Neither listed as a link nor with the reparse attribute: no link,
+        // and no handle is opened to ask.
+        assert!(!link_by_probes(false, false, || panic!("asked the handle")));
+    }
+
+    /// While it lives, the looks at an entry read what `probe` says for its
+    /// path (`None`: the disk); dropped (a failing test too), the disk again.
+    struct FakeProbes;
+
+    impl FakeProbes {
+        fn reading(probe: impl Fn(&Path) -> Option<Readings> + 'static) -> Self {
+            LINK_PROBES.with(|hook| *hook.borrow_mut() = Some(Box::new(probe)));
+            Self
+        }
+    }
+
+    impl Drop for FakeProbes {
+        fn drop(&mut self) {
+            LINK_PROBES.with(|hook| *hook.borrow_mut() = None);
+        }
+    }
+
+    /// The folders `Linked/Nested` (real folders, so a walk that took
+    /// `Linked` for a folder would go into it), with `Linked`'s listing read
+    /// as `linked` says (listed as a symbolic link, with the reparse
+    /// attribute, the handle) and its own name as a plain folder; the links
+    /// [`links_in`] finds.
+    fn links_found_with(linked: (bool, bool, Option<(u32, u32)>)) -> Vec<String> {
+        let tree = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tree.path().join("Linked/Nested")).unwrap();
+        let _fake = FakeProbes::reading(move |path| {
+            Some(if path.file_name().is_some_and(|name| name == "Linked") {
+                Readings {
+                    listing: (linked.0, linked.1),
+                    path: (false, false),
+                    handle: linked.2,
+                }
+            } else {
+                // Nested would read as a junction, were it looked at.
+                Readings {
+                    listing: (false, true),
+                    path: (false, true),
+                    handle: Some((REPARSE_POINT_ATTRIBUTE, 0xA000_0003)),
+                }
+            })
+        });
+        links_in(tree.path())
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_listed_as_a_link_is_not_walked_into_whatever_its_handle_reads() {
+        let plain = Some((0x20, 0));
+        // Listed as a link; the handle, opened by following the name, reads
+        // the ordinary folder it points to.
+        assert_eq!(links_found_with((true, true, plain)), ["Linked"]);
+        // Listed with the reparse attribute; the handle reads no reparse
+        // point at all.
+        assert_eq!(links_found_with((false, true, plain)), ["Linked"]);
+        // Listed with the reparse attribute; the handle shows a cloud
+        // placeholder folder: an ordinary folder, walked into.
+        assert_eq!(
+            links_found_with((false, true, Some((REPARSE_POINT_ATTRIBUTE, 0x9000_001A)))),
+            ["Linked/Nested"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_carries_a_link_that_leads_nowhere_as_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        let nowhere = root.join("nowhere");
+        std::os::unix::fs::symlink(&nowhere, game_dir(root).join("Ghost")).unwrap();
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let carried = game_dir(root).join("Ghost");
+        assert!(fs::symlink_metadata(&carried)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&carried).unwrap(), nowhere);
+        assert!(fs::symlink_metadata(old_dir(root).join("Ghost")).is_err());
+        assert!(fs::symlink_metadata(&nowhere).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_previous_build_keeps_a_link_that_leads_nowhere_as_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        let nowhere = root.join("nowhere");
+        std::os::unix::fs::symlink(&nowhere, old_dir(root).join("Ghost")).unwrap();
+        crate::ut99::boundary::testing::guarded(root, discard_old).unwrap();
+        assert!(!old_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        let kept = kept_dir(root).join("v469e-1/Ghost");
+        assert!(fs::symlink_metadata(&kept)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&kept).unwrap(), nowhere);
+    }
+
+    /// A link whose target is there but can't be read (a folder on the way
+    /// closed to the player) is still refused, before anything moves.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_with_a_link_whose_target_cannot_be_read_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        put(root, "locked/inner/song.umx", "the player's music");
+        let link = game_dir(root).join("Locked");
+        std::os::unix::fs::symlink(root.join("locked/inner"), &link).unwrap();
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let err = crate::ut99::boundary::testing::guarded(root, switch).unwrap_err();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            err.to_string(),
+            link_refusal(
+                "couldn't switch the game's files (the game in use was not changed):",
+                &link
+            )
+        );
+        assert!(!journal_path(root).exists());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(BuildRecord::load(&game_dir(root)).unwrap().tag, "v469e");
+        assert_eq!(
+            read(&root.join("locked/inner/song.umx")),
+            "the player's music"
+        );
+    }
+
+    /// A relative link that leads somewhere in the tree in use leads nowhere
+    /// from the new build: when the switch fails after carrying it, undoing
+    /// puts it back as itself, and it leads where it did.
+    #[cfg(unix)]
+    #[test]
+    fn undoing_the_carry_of_a_relative_link_puts_it_back() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        let link = game_dir(root).join("Maps/Old.lnk");
+        let target = PathBuf::from("../SystemLocalized/Old.int");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // 1 moves the game aside, 2 the new build in, 3 to 8 carry; the
+        // link is the third carry, the last one fails.
+        let err = replace(root, Operation::Switch, failing_on(&[8])).unwrap_err();
+        assert!(matches!(err, SwitchError::RolledBack(_)), "{err}");
+        assert_eq!(BuildRecord::load(&game_dir(root)).unwrap().tag, "v469e");
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&link).unwrap(), target);
+        assert_eq!(read(&link), "v469e:SystemLocalized/Old.int");
+        assert!(fs::symlink_metadata(staging_dir(root).join("Maps/Old.lnk")).is_err());
+    }
+
+    // ---- a system where only a folder's listing knows a link is one ----
+
+    /// The looks a system that opens a link's own name as what it points to
+    /// gives for the folder link `Music` (measured under Wine/Proton): its
+    /// folder's listing says a symbolic link with the reparse attribute, its
+    /// own name a plain folder, a handle to it a plain folder, and both
+    /// identity reads the same. Every other entry reads as it is on disk.
+    /// `Music` is a real folder here, standing for the folder the link leads
+    /// to as every open of its name finds it.
+    fn reading_music_as_wine_does() -> (FakeProbes, FakeIdentities) {
+        let probes = FakeProbes::reading(|path| {
+            path.file_name()
+                .is_some_and(|name| name == "Music")
+                .then_some(Readings {
+                    listing: (true, true),
+                    path: (false, false),
+                    handle: Some((0x10, 0)),
+                })
+        });
+        let same = "7:42:1".to_string();
+        let identities = FakeIdentities::reading((Some(same.clone()), Followed::Identity(same)));
+        (probes, identities)
+    }
+
+    /// A switch, going back or a deletion of the tree `music_in` (under
+    /// `root`) as `operation` does it, with `Music` in that tree read as
+    /// Wine reads a link to a folder: refused before anything changes, with
+    /// the refusal `prefix` names `Music` by.
+    fn refused_for_music_as_wine_reads_it(
+        root: &Path,
+        music_in: &Path,
+        operation: fn(&Closed<'_>) -> Result<(), SwitchError>,
+        prefix: &str,
+    ) {
+        put(music_in, "Music/song.umx", "the player's music");
+        let before = snapshot(root);
+        let err = {
+            let _fake = reading_music_as_wine_does();
+            crate::ut99::boundary::testing::guarded(root, operation).unwrap_err()
+        };
+        assert_eq!(
+            err.to_string(),
+            link_refusal(prefix, &music_in.join("Music"))
+        );
+        assert!(!journal_path(root).exists());
+        assert!(!kept_dir(root).exists());
+        assert!(!retired_dir(root).exists());
+        assert_eq!(snapshot(root), before);
+        assert_eq!(read(&music_in.join("Music/song.umx")), "the player's music");
+    }
+
+    const SWITCH_REFUSED: &str =
+        "couldn't switch the game's files (the game in use was not changed):";
+
+    #[test]
+    fn an_update_carrying_a_folder_link_only_its_listing_knows_is_refused_before_the_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        refused_for_music_as_wine_reads_it(
+            root,
+            &game_dir(root),
+            |inside| switch(inside).map(|_| ()),
+            SWITCH_REFUSED,
+        );
+    }
+
+    #[test]
+    fn restoring_the_previous_build_carrying_a_folder_link_only_its_listing_knows_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        refused_for_music_as_wine_reads_it(
+            root,
+            &game_dir(root),
+            |inside| revert(inside).map(|_| ()),
+            SWITCH_REFUSED,
+        );
+    }
+
+    #[test]
+    fn deleting_a_previous_build_with_a_folder_link_only_its_listing_knows_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        crate::ut99::boundary::testing::guarded(root, switch).unwrap();
+        refused_for_music_as_wine_reads_it(
+            root,
+            &old_dir(root),
+            discard_old,
+            "couldn't delete an old game build (the game in use was not changed):",
+        );
+    }
+
+    /// Were the early check skipped, the carry itself refuses such a link:
+    /// the move function is never called for it, and a link-only move of it
+    /// (what every try of a link's move is) refuses too.
+    #[test]
+    fn a_carry_of_a_folder_link_only_its_listing_knows_never_renames_it() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        installed(root);
+        let game = game_dir(root);
+        put(&game, "Music/song.umx", "the player's music");
+        let _fake = reading_music_as_wine_does();
+        // The plan's verdict, from the listing as such a system gives it.
+        let link = walk(&game)
+            .unwrap()
+            .files
+            .iter()
+            .any(|entry| entry.key == "Music" && entry.link);
+        assert!(link);
+        let planned = Move {
+            from: PathBuf::from("Music"),
+            to: PathBuf::from("Music"),
+            kept: false,
+            recording: false,
+            link,
+        };
+        let mut renamed = Vec::new();
+        let err = carry(
+            &game,
+            &staging_dir(root),
+            root,
+            &[planned],
+            &mut Done::default(),
+            &mut |from: &Path, to: &Path| {
+                renamed.push(from.to_path_buf());
+                move_entry(from, to)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            link_refusal("", &game.join("Music")).trim_start()
+        );
+        assert!(renamed.is_empty(), "{renamed:?}");
+        let err = {
+            let _link = MovingGuard::start(Moving::Link);
+            move_entry(&game.join("Music"), &staging_dir(root).join("Music")).unwrap_err()
+        };
+        assert_eq!(
+            err.to_string(),
+            link_refusal("", &game.join("Music")).trim_start()
+        );
+        assert_eq!(read(&game.join("Music/song.umx")), "the player's music");
+        assert!(!staging_dir(root).join("Music").exists());
     }
 }

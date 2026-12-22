@@ -197,6 +197,17 @@ export function lookFailed(look: GameLook, waitOver: boolean): GameLook {
   return { failures, unknown: look.unknown || waitOver || failures >= GAME_LOOK_TRIES };
 }
 
+// How long Launching waits for the game to appear once Play or Aim trainer
+// has started it.
+export const LAUNCH_WAIT_MS = 30000;
+
+// Whether the wait for a launched game is over at `now`. It begins when the
+// launch command answered that the game was started (`startedAt`); while
+// that command still runs (`null`) there is no deadline.
+export function launchWaitOver(startedAt: number | null, now: number): boolean {
+  return startedAt !== null && now - startedAt >= LAUNCH_WAIT_MS;
+}
+
 // The heading's words about the game, from what the tab knows now; null
 // when it says nothing about the game.
 export function gameHeading(look: GameLook, launching: boolean, running: boolean): string | null {
