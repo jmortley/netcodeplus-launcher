@@ -114,6 +114,27 @@ pub enum Profile {
     D3d9Pre469e,
 }
 
+impl Profile {
+    /// The formulas whose reading of `renderer` was checked against the
+    /// newest renderer sources audited (469f RC7; the table gives the 469f
+    /// RC8 builds the same formulas). An old file of a build of `renderer`
+    /// the table doesn't know is read as the build installed here reads it;
+    /// only when that one isn't known either, with these. Change it only
+    /// together with a source audit of a newer build. The same on every
+    /// platform: the audited builds don't differ by platform.
+    #[must_use]
+    pub const fn latest_audited(renderer: Renderer) -> Self {
+        match renderer {
+            Renderer::D3d11 => Self::Rc7,
+            Renderer::Vulkan => Self::Rc7,
+            Renderer::Icbind => Self::Rc7,
+            Renderer::OpenGl => Self::Rc7,
+            Renderer::XOpenGl => Self::Rc7,
+            Renderer::D3d9 => Self::Rc7,
+        }
+    }
+}
+
 /// The grey transfer of the source, per colour channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Curve {

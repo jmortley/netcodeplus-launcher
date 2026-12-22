@@ -2193,8 +2193,12 @@ fn the_picture_rows_come_with_the_rest_and_undo_puts_every_byte_back() {
                 [look::TONE, look::LIGHT, look::AA, look::FILTER, look::BLOOM]
             );
             assert!(picture.rows.iter().all(|r| r.ticked && r.unit));
-            assert_eq!(picture.notes.len(), 1);
-            assert!(picture.notes[0].contains("Direct3D 11"));
+            // A known build: the one line it always had, nothing about the
+            // build or skipped settings.
+            assert_eq!(
+                picture.notes,
+                ["These come from the Direct3D 11 settings in the folder you picked and are set for every renderer here. The renderer you play with stays the same."]
+            );
             // Only the look's own keys, none of the old file's others.
             for e in picture.rows.iter().flat_map(|r| &r.entries) {
                 assert!(!look::write::never(&e.section, &e.key), "{}", e.key);
@@ -2346,24 +2350,105 @@ fn a_build_that_can_t_be_told_skips_only_the_look() {
     );
 }
 
+/// The line of the Picture group for a build the table doesn't know.
+fn assumed_line(renderer: &str) -> String {
+    format!(
+        "The launcher doesn't know this version of {renderer}, so it read these settings the way your game here does. Check the picture in the game after importing."
+    )
+}
+
 #[test]
-fn an_unknown_renderer_file_says_so_and_the_rest_imports() {
+fn an_unknown_build_of_an_offered_renderer_is_read_as_the_build_here_and_says_so() {
     let fx = fixture();
     old_look(&fx);
-    // No table entry matches.
-    with_builds(Vec::new(), || {
-        let plan = plan_of(&fx);
-        assert!(!plan
-            .preview
+    let picture_of = |plan: &Plan| {
+        plan.preview
             .groups
             .iter()
-            .any(|g| g.group == Group::Picture));
-        assert!(plan
+            .find(|g| g.group == Group::Picture)
+            .cloned()
+            .expect("a Picture group")
+    };
+    // The same file read as a known build of the latest audited formulas.
+    let known = known_d3d11(|| picture_of(&plan_of(&fx)));
+    // No table entry matches the old file, nor this install's (it has
+    // none): the latest audited formulas.
+    with_builds(Vec::new(), || {
+        let old = read_folder(&fx.old, &fx.root).unwrap();
+        let found = look::prepare_known(&old, &fx.game()).found.unwrap();
+        assert_eq!(found.matched, look::Matched::Assumed);
+        assert_eq!(
+            found.profile,
+            look::model::Profile::latest_audited(look::model::Renderer::D3d11)
+        );
+        let plan = plan_of(&fx);
+        let picture = picture_of(&plan);
+        // The same rows as for the known build.
+        assert_eq!(picture.rows, known.rows);
+        let ids: Vec<&str> = picture.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [look::TONE, look::LIGHT, look::AA, look::FILTER, look::BLOOM]
+        );
+        // The known build's line, then the build line, then the settings
+        // this install's settings don't have, named. A key this install's
+        // settings have but the look doesn't read (UseVSync) is dropped
+        // without a line.
+        assert_eq!(picture.notes[..1], known.notes[..]);
+        assert_eq!(picture.notes[1], assumed_line("Direct3D 11"));
+        assert_eq!(
+            picture.notes[2],
+            "1 setting in the folder you picked was skipped because it doesn't matter for the renderers here: HighDetailActors."
+        );
+        assert_eq!(picture.notes.len(), 3);
+        assert!(!plan
             .preview
             .kept
-            .contains(&"We can't bring the picture settings over from this install: its renderer isn't one we know.".to_string()));
-        import(&fx, &plan, &[]).unwrap();
+            .iter()
+            .any(|k| k.contains("isn't one we know")));
+
+        let before = system_bytes(&fx);
+        let applied = import(&fx, &plan, &[]).unwrap();
+        assert_eq!(
+            ut_value(&fx, "VulkanDrv.VulkanRenderDevice", "BloomAmount").as_deref(),
+            Some("90")
+        );
+        restore(&fx.root, applied.backup.as_deref().unwrap(), None, &|| true).unwrap();
+        let after: Vec<_> = system_bytes(&fx)
+            .into_iter()
+            .filter(|(n, _)| !n.contains(".backup-"))
+            .collect();
+        assert_eq!(after, before);
     });
+}
+
+#[test]
+fn an_unknown_build_is_read_with_the_formulas_of_the_build_installed_here() {
+    let fx = fixture();
+    old_look(&fx);
+    // This install's Direct3D 11 is a known build of other formulas.
+    fx.write("D3D11Drv.dll", OTHER_D3D11);
+    let here = d3d11_build(
+        OTHER_D3D11,
+        OTHER_D3D11_MD5,
+        look::model::Profile::Rc7NoClampProof,
+    );
+    let (found, token) = with_builds(vec![here], || {
+        let old = read_folder(&fx.old, &fx.root).unwrap();
+        let p = look::prepare_known(&old, &fx.game());
+        (p.found.unwrap(), p.token)
+    });
+    assert_eq!(found.matched, look::Matched::Assumed);
+    assert_eq!(found.profile, look::model::Profile::Rc7NoClampProof);
+    // Known and assumed with the same formulas are bound to different
+    // digests: a list made one way can't be imported the other way.
+    let token_of =
+        || look::prepare_known(&read_folder(&fx.old, &fx.root).unwrap(), &fx.game()).token;
+    fs::remove_file(fx.system().join("D3D11Drv.dll")).unwrap();
+    let assumed = with_builds(Vec::new(), token_of);
+    let known = known_d3d11(token_of);
+    assert_ne!(assumed, known);
+    assert_ne!(token, assumed);
 }
 
 #[cfg(unix)]
@@ -2621,7 +2706,7 @@ fn the_same_renderer_and_one_the_launcher_does_not_offer_get_no_renderer_row() {
 }
 
 #[test]
-fn an_offered_renderer_of_a_build_not_known_is_still_offered_without_the_look() {
+fn an_offered_renderer_of_a_build_not_known_is_offered_with_the_look_read_as_here() {
     let fx = fixture();
     d3d9_export(&fx, OTHER_D3D11);
     with_builds(vec![d3d9_build()], || {
@@ -2633,10 +2718,11 @@ fn an_offered_renderer_of_a_build_not_known_is_still_offered_without_the_look() 
             .find(|g| g.group == Group::Picture)
             .expect("a Picture group");
         let ids: Vec<&str> = picture.rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, [look::RENDERER]);
-        assert!(picture.notes.is_empty());
+        assert_eq!(ids[0], look::RENDERER);
+        assert!(ids.len() > 1, "{ids:?}");
+        assert!(picture.notes.contains(&assumed_line("Direct3D 9")));
         let unknown = look::Skip::Unknown.sentence(super::read::Source::Export);
-        assert!(plan.preview.kept.iter().any(|k| k == unknown));
+        assert!(!plan.preview.kept.iter().any(|k| k == unknown));
         import(&fx, &plan, &[]).unwrap();
         for key in DEVICE_KEYS {
             assert_eq!(
@@ -3063,10 +3149,12 @@ fn xopengl_s_whole_numbers_are_said_under_the_row() {
 
 #[test]
 fn texture_sharpness_comes_without_the_look_but_not_from_a_renderer_not_offered() {
-    // The build isn't known: the look stays, the plain number comes.
+    // The build can't be told (a known file and an unknown one beside the
+    // settings): the look stays, the plain number comes.
     let fx = fixture();
     lod_look(&fx, Some("-1.000000"));
-    with_builds(Vec::new(), || {
+    fx.write_old("D3D11Drv.so", b"another file");
+    known_d3d11(|| {
         let plan = plan_of(&fx);
         let picture = plan
             .preview
@@ -3081,7 +3169,8 @@ fn texture_sharpness_comes_without_the_look_but_not_from_a_renderer_not_offered(
             ["These come from the Direct3D 11 settings in the folder you picked and are set for every renderer here. The renderer you play with stays the same."]
         );
         assert!(plan.preview.kept.contains(
-            &"We can't bring the picture settings over from this install: its renderer isn't one we know."
+            &look::Skip::Ambiguous
+                .sentence(super::read::Source::Folder)
                 .to_string()
         ));
         import(&fx, &plan, &[]).unwrap();

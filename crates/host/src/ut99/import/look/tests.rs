@@ -1432,11 +1432,11 @@ fn old_with(
     old
 }
 
-fn found_ident(picked: &Path, install: &Path) -> Result<&'static str, Skip> {
+fn found_ident(picked: &Path, install: &Path) -> Result<super::Matched, Skip> {
     let old = read_folder(picked, install).unwrap();
-    let p = super::prepare_known(&old);
+    let p = super::prepare_known(&old, install);
     match p.outcome.unwrap() {
-        Ok(_) => Ok(p.found.unwrap().ident),
+        Ok(_) => Ok(p.found.unwrap().matched),
         Err(skip) => Err(skip),
     }
 }
@@ -1458,7 +1458,10 @@ fn the_binary_beside_the_settings_decides() {
     with_table(table, || {
         // Settings in System: System's binary.
         let old = old_with(dir.path(), "System", Some(BIN32), Some(BIN64));
-        assert_eq!(found_ident(&old, &install), Ok("UT v469f - RC7"));
+        assert_eq!(
+            found_ident(&old, &install),
+            Ok(super::Matched::Known("UT v469f - RC7"))
+        );
         // Settings only in System64: System64's binary.
         fs::remove_file(old.join("System/UnrealTournament.ini")).unwrap();
         fs::write(
@@ -1466,7 +1469,10 @@ fn the_binary_beside_the_settings_decides() {
             ini(D3D11, 0.5, ""),
         )
         .unwrap();
-        assert_eq!(found_ident(&old, &install), Ok("UT v469e - RC2"));
+        assert_eq!(
+            found_ident(&old, &install),
+            Ok(super::Matched::Known("UT v469e - RC2"))
+        );
     });
 }
 
@@ -1490,7 +1496,10 @@ fn binaries_of_different_formulas_and_no_binary_beside_the_settings_skip_the_loo
             so(Profile::Rc7),
         ],
         || {
-            assert_eq!(found_ident(&old, &install), Ok("UT v469f - RC7"));
+            assert_eq!(
+                found_ident(&old, &install),
+                Ok(super::Matched::Known("UT v469f - RC7"))
+            );
         },
     );
     // Different formulas: can't tell.
@@ -1509,7 +1518,8 @@ fn unknown_missing_and_old_renderers() {
     let install = install_in(dir.path());
     with_table(vec![fake(BIN32, "UT v469f - RC7", Profile::Rc7)], || {
         let old = old_with(dir.path(), "System", Some(b"something else"), None);
-        assert_eq!(found_ident(&old, &install), Err(Skip::Unknown));
+        // A file the table doesn't know: assumed, never named as a build.
+        assert_eq!(found_ident(&old, &install), Ok(super::Matched::Assumed));
         fs::remove_file(old.join("System/D3D11Drv.dll")).unwrap();
         assert_eq!(found_ident(&old, &install), Err(Skip::NoBinary));
         fs::write(
@@ -1566,7 +1576,10 @@ fn a_link_is_followed_only_inside_the_picked_folder() {
         fs::write(old.join("Backup/D3D11Drv.dll"), BIN32).unwrap();
         fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(old.join("Backup/D3D11Drv.dll"), &link).unwrap();
-        assert_eq!(found_ident(&old, &install), Ok("UT v469f - RC7"));
+        assert_eq!(
+            found_ident(&old, &install),
+            Ok(super::Matched::Known("UT v469f - RC7"))
+        );
     });
 }
 
@@ -1644,7 +1657,7 @@ fn real_installs_in_counts() {
             println!("   no settings");
             continue;
         };
-        let p = prepare(&old, BUILDS);
+        let p = prepare(&old, BUILDS, dir.path());
         match p.outcome {
             None => println!("   no renderer named"),
             Some(Err(skip)) => println!(
@@ -1653,9 +1666,9 @@ fn real_installs_in_counts() {
             ),
             Some(Ok(look)) => {
                 println!(
-                    "   active: {} via {}",
+                    "   active: {} via {:?}",
                     look.renderer.name(),
-                    p.found.unwrap().ident
+                    p.found.unwrap().matched
                 );
                 for (id, _, u) in units(&look, D3d9Gamma::Ramp) {
                     match u {
@@ -1877,7 +1890,7 @@ fn a_picture_entry_shows_the_old_value_only_for_the_old_renderer_s_own_setting()
     with_table(vec![fake(BIN32, "UT v469f - RC7", Profile::Rc7)], || {
         let old = old_with(dir.path(), "System", Some(BIN32), None);
         let folder = read_folder(&old, &install).unwrap();
-        let p = super::prepare_known(&folder);
+        let p = super::prepare_known(&folder, &install);
         let Some(Ok(l)) = &p.outcome else { panic!() };
         assert_eq!(
             super::own_value(&folder, l, D3D11.section(), "GammaOffset").as_deref(),
@@ -1913,7 +1926,7 @@ fn target_with(text: &str) -> crate::ut99::import::plan::Target {
 /// `UnrealTournament.ini` `target`.
 fn listed(old: &Path, install: &Path, target: &str) -> super::Listed {
     let folder = read_folder(old, install).unwrap();
-    let p = super::prepare_known(&folder);
+    let p = super::prepare_known(&folder, install);
     super::list(&p, &folder, &target_with(target), &index_of(target))
 }
 
@@ -1980,7 +1993,7 @@ fn an_unknown_file_beside_the_settings_is_not_passed_over_for_a_known_one() {
         .unwrap();
         assert_eq!(
             found_ident(&old, &install),
-            Ok("UT v469f - RC7 Linux amd64")
+            Ok(super::Matched::Known("UT v469f - RC7 Linux amd64"))
         );
     });
 }
@@ -3028,4 +3041,55 @@ fn another_renderer_is_compared_with_the_build_the_file_names_for_it() {
             assert_eq!(ids, [super::AA]);
         },
     );
+}
+
+// ---- a build the table doesn't know ------------------------------------------
+
+/// ACE's names of the newest builds audited, 469f RC8, on every system and
+/// processor ACE lists for it.
+const NEWEST_AUDITED: [&str; 6] = [
+    "UT v469f - RC8",
+    "UT v469f - RC8 - 64-bit",
+    "UT v469f - RC8 - WinXP",
+    "UT v469f - RC8 - Linux amd64",
+    "UT v469f - RC8 - Linux x86",
+    "UT v469f - RC8 - Linux arm64",
+];
+
+#[test]
+fn the_latest_audited_formulas_are_those_of_the_newest_audited_builds() {
+    for r in Renderer::ALL {
+        let rows: Vec<&Build> = BUILDS
+            .iter()
+            .filter(|b| b.renderer == r && NEWEST_AUDITED.contains(&b.ident))
+            .collect();
+        assert!(!rows.is_empty(), "{}", r.name());
+        for b in rows {
+            assert_eq!(
+                b.profile,
+                Profile::latest_audited(r),
+                "{} {} {:?}",
+                r.name(),
+                b.ident,
+                b.platform
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unknown_file_s_system_comes_from_its_name_and_two_systems_can_t_be_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_in(dir.path());
+    with_table(Vec::new(), || {
+        let old = old_with(dir.path(), "System", None, None);
+        fs::write(old.join("System/D3D11Drv.so"), b"a newer build").unwrap();
+        let folder = read_folder(&old, &install).unwrap();
+        let found = super::prepare_known(&folder, &install).found.unwrap();
+        assert_eq!(found.matched, super::Matched::Assumed);
+        assert_eq!(found.platform, Platform::Linux);
+        // A .dll and a .so the table doesn't know beside the settings.
+        fs::write(old.join("System/D3D11Drv.dll"), b"another newer build").unwrap();
+        assert_eq!(found_ident(&old, &install), Err(Skip::Ambiguous));
+    });
 }

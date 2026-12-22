@@ -1978,7 +1978,7 @@ pub fn build(old: &OldFolder, target: &Target, ctx: &Context<'_>) -> Plan {
             notes,
         });
     }
-    let prepared = look::prepare_known(old);
+    let prepared = look::prepare_known(old, &target.game);
     let picture = look::list(&prepared, old, target, ctx.index);
     // The line about passed-over settings goes under the group when it is there.
     let (skipped_note, skipped_kept) = if picture.rows.is_empty() {
@@ -1991,7 +1991,12 @@ pub fn build(old: &OldFolder, target: &Target, ctx: &Context<'_>) -> Plan {
             group: Group::Picture,
             label: Group::Picture.label(),
             rows: picture.rows,
-            notes: picture.note.into_iter().chain(skipped_note).collect(),
+            notes: picture
+                .note
+                .into_iter()
+                .chain(picture.assumed)
+                .chain(skipped_note)
+                .collect(),
         });
     }
     let has_picture = groups.iter().any(|g| g.group == Group::Picture);
