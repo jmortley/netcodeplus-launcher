@@ -11,7 +11,7 @@ pub const CLIENTS: [&str; 2] = ["WinDrv.WindowsClient", "SDLDrv.SDLClient"];
 /// Keys the look never writes, whatever the old install has: what PG keeps
 /// for low input lag, what depends on the hardware or the driver, forced
 /// settings, and picture settings that stay PG's.
-pub const NEVER: [&str; 39] = [
+pub const NEVER: [&str; 38] = [
     // Input lag: sync, frame limits, buffering, fullscreen kinds.
     "UseVSync",
     "SwapInterval",
@@ -43,8 +43,8 @@ pub const NEVER: [&str; 39] = [
     "FramebufferBpc",
     "ColorCorrectionMode",
     "UseFragmentProgram",
-    // Forced.
-    "LODBias",
+    // Forced at PG's value. `LODBias` (held at most 0) comes over by its
+    // own row instead ([`super::lod`]).
     "MaxLogTextureSize",
     // PG's own picture settings.
     "HighDetailActors",
@@ -59,7 +59,8 @@ pub const NEVER: [&str; 39] = [
 ];
 
 /// Every key the look may write, by section; the two client sections get
-/// `Brightness` only. [`allowed`] refuses anything else.
+/// `Brightness` only. [`allowed`] refuses anything else. `LODBias` is
+/// listed for the renderers that read it ([`super::lod`]).
 pub const ALLOWED: [(Renderer, &[&str]); 6] = [
     (
         Renderer::D3d11,
@@ -77,6 +78,7 @@ pub const ALLOWED: [(Renderer, &[&str]); 6] = [
             "AntialiasMode",
             "Bloom",
             "BloomAmount",
+            "LODBias",
         ],
     ),
     (
@@ -95,6 +97,7 @@ pub const ALLOWED: [(Renderer, &[&str]); 6] = [
             "AntialiasMode",
             "Bloom",
             "BloomAmount",
+            "LODBias",
         ],
     ),
     (
@@ -124,6 +127,7 @@ pub const ALLOWED: [(Renderer, &[&str]); 6] = [
             "NumAASamples",
             "MaxAnisotropy",
             "ForceNoSmooth",
+            "LODBias",
         ],
     ),
     (
@@ -137,6 +141,7 @@ pub const ALLOWED: [(Renderer, &[&str]); 6] = [
             "MaxAnisotropy",
             "UseTrilinear",
             "NoFiltering",
+            "LODBias",
         ],
     ),
     (
@@ -153,6 +158,7 @@ pub const ALLOWED: [(Renderer, &[&str]); 6] = [
             "MaxAnisotropy",
             "UseTrilinear",
             "NoFiltering",
+            "LODBias",
         ],
     ),
 ];

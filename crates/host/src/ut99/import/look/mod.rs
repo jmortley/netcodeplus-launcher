@@ -18,6 +18,7 @@
 //! ([`recorded`]).
 
 pub mod builds;
+pub mod lod;
 mod md5;
 pub mod model;
 mod source;
@@ -505,6 +506,9 @@ fn list_folder(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         None => return listed,
         Some(Err(skip)) => {
             listed.kept.push(skip.sentence(old.from).to_string());
+            if let Some(renderer) = add_lod(&mut listed, old, target, false) {
+                listed.note = (!listed.rows.is_empty()).then(|| folder_note(renderer, old));
+            }
             return listed;
         }
         Some(Ok(look)) => look,
@@ -574,14 +578,58 @@ fn list_folder(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
             question: None,
         });
     }
+    add_lod(&mut listed, old, target, false);
     if !listed.rows.is_empty() {
-        listed.note = Some(format!(
-            "These come from the {} settings in {} and are set for every renderer here. The renderer you play with stays the same.",
-            look.renderer.name(),
-            old.from.picked()
-        ));
+        listed.note = Some(folder_note(look.renderer, old));
     }
     listed
+}
+
+/// The line under the Picture group of a folder.
+fn folder_note(renderer: Renderer, old: &OldFolder) -> String {
+    format!(
+        "These come from the {} settings in {} and are set for every renderer here. The renderer you play with stays the same.",
+        renderer.name(),
+        old.from.picked()
+    )
+}
+
+/// The texture sharpness row ([`lod::list`]) and its "Kept as it is" line,
+/// when `old` was played with a renderer the launcher offers (which one,
+/// returned): a plain number needs none of the formulas of its build.
+fn add_lod(
+    listed: &mut Listed,
+    old: &OldFolder,
+    target: &Target,
+    export: bool,
+) -> Option<Renderer> {
+    let renderer = source::active(old.file(SettingsFile::UnrealTournament)?)?.ok()?;
+    let lod = lod::list(old, renderer, target, export);
+    listed.rows.extend(lod.row);
+    listed.kept.extend(lod.kept);
+    Some(renderer)
+}
+
+/// The line under the Picture group of an export file, whose rows come
+/// after `switched` renderer rows.
+fn export_note(
+    listed: &Listed,
+    renderer: Renderer,
+    old: &OldFolder,
+    switched: bool,
+) -> Option<String> {
+    (listed.rows.len() > usize::from(switched)).then(|| {
+        let stays = if switched {
+            ""
+        } else {
+            " The renderer you play with stays the same."
+        };
+        format!(
+            "These come from the {} settings in {} and are set for every renderer here.{stays}",
+            renderer.name(),
+            old.from.picked()
+        )
+    })
 }
 
 /// [`list`] for an export file.
@@ -603,6 +651,9 @@ fn list_export(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         None => return listed,
         Some(Err(skip)) => {
             listed.kept.push(skip.sentence(old.from).to_string());
+            if let Some(renderer) = add_lod(&mut listed, old, target, true) {
+                listed.note = export_note(&listed, renderer, old, switched.is_some());
+            }
             return listed;
         }
         Some(Ok(look)) => look,
@@ -690,18 +741,8 @@ fn list_export(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         });
     }
     listed.skipped = skipped_line(&passed_over(look, old, index), old.from);
-    if listed.rows.len() > usize::from(switched.is_some()) {
-        let stays = if switched.is_some() {
-            ""
-        } else {
-            " The renderer you play with stays the same."
-        };
-        listed.note = Some(format!(
-            "These come from the {} settings in {} and are set for every renderer here.{stays}",
-            look.renderer.name(),
-            old.from.picked()
-        ));
-    }
+    add_lod(&mut listed, old, target, true);
+    listed.note = export_note(&listed, look.renderer, old, switched.is_some());
     listed
 }
 

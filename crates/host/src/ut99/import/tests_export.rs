@@ -1498,3 +1498,47 @@ fn a_long_refusal_names_the_first_three_and_counts_the_rest() {
         "{err}"
     );
 }
+
+#[test]
+fn a_negative_lod_bias_is_kept_exported_and_comes_over_from_the_zip() {
+    with_builds(|| {
+        let source = picture_install();
+        set_game(
+            &source,
+            "D3D11Drv.D3D11RenderDevice",
+            "LODBias",
+            "-1.000000",
+        );
+        // The launcher's own rule leaves it alone, and the export's check
+        // takes it.
+        held(&source);
+        let files = crate::ut99::check::PlayerFiles::load(&source.system()).unwrap();
+        assert!(crate::ut99::force::fixes(&files)
+            .iter()
+            .all(|f| f.rule.key != "LODBias"));
+        export::ready(&source.root, gate()).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = export_to(&source, out.path(), "backup.zip");
+        let folder = unpack::unpack(&zip_path, &out.path().join("u")).unwrap();
+
+        // Into this install itself: nothing to bring.
+        let own = plan_for(&folder, &source);
+        assert!(own.preview.rows().all(|r| r.id != super::look::lod::ID));
+
+        // Into another install: every renderer that reads it gets it.
+        let target = fixture();
+        let plan = plan_for(&folder, &target);
+        let lod = plan
+            .preview
+            .rows()
+            .find(|r| r.id == super::look::lod::ID)
+            .expect("a texture sharpness row");
+        assert!(lod.ticked);
+        assert_eq!(lod.entries.len(), 5);
+        assert!(lod.entries.iter().all(|e| e.yours == "-1.000000"));
+        assert!(lod
+            .entries
+            .iter()
+            .all(|e| !e.section.starts_with("ICBINDx11Drv")));
+    });
+}

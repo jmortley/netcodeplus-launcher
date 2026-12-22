@@ -1169,7 +1169,6 @@ fn nothing_the_look_writes_is_on_the_never_list() {
         ("OpenGLDrv.OpenGLRenderDevice", "RequestDoubleBuffer"),
         ("OpenGLDrv.OpenGLRenderDevice", "MinDepthBits"),
         ("OpenGLDrv.OpenGLRenderDevice", "FramebufferBpc"),
-        ("D3D11Drv.D3D11RenderDevice", "LODBias"),
         ("D3D9Drv.D3D9RenderDevice", "MaxLogTextureSize"),
         ("ICBINDx11Drv.ICBINDx11RenderDevice", "VSyncMode"),
         ("VulkanDrv.VulkanRenderDevice", "HighDetailActors"),
@@ -1824,6 +1823,16 @@ fn the_allowed_keys_and_the_never_list_are_disjoint_and_hold_every_write() {
         "UseShaderGamma"
     ));
     assert!(!write::allowed("D3D11Drv.D3D11RenderDevice", "UseVSync"));
+    // Texture sharpness for every renderer that reads it, not ICBIND, which
+    // has no such setting (`UnICBINDDx11Drv.cpp:3047`, `:3102`).
+    for r in Renderer::ALL {
+        assert_eq!(
+            write::allowed(r.section(), "LODBias"),
+            r != Renderer::Icbind,
+            "{}",
+            r.name()
+        );
+    }
     assert!(!write::allowed("Engine.Engine", "GameRenderDevice"));
     // Every renderer has its list.
     assert!(Renderer::ALL

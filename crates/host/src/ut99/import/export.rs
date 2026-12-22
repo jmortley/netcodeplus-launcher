@@ -339,8 +339,10 @@ pub fn passes(files: &PlayerFiles, gate: Gate<'_>) -> Result<(), ExportError> {
 /// PG's value is never one of them. Where its rule adds the key
 /// ([`force::Rule::add_to`]) the launcher writes it. Elsewhere a section
 /// without the key complies: `MaxLogTextureSize` is read by Direct3D 9
-/// only, ICBIND has no `LODBias`, and every renderer that reads `LODBias`
-/// starts it at 0 in its own code (469f sources: `D3D9.cpp` and `OpenGL.cpp`
+/// only, ICBIND has no `LODBias` setting (its samplers always use a bias
+/// of 0: `ICBINDx11Drv/Src/UnICBINDDx11Drv.cpp:3047`, `:3102`), and every
+/// renderer that reads `LODBias` starts it at 0 in its own code (469f
+/// sources: `D3D9.cpp` and `OpenGL.cpp`
 /// `SC_AddFloatConfigParam(…LODBias…, 0.0f)`, `UD3D11RenderDevice.cpp`,
 /// `UVulkanRenderDevice.cpp` and `XOpenGL.cpp` `LODBias = 0`), which keeps
 /// the "at most 0" rule. PG's own files lack those lines.
