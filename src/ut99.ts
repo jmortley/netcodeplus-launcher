@@ -62,6 +62,7 @@ import {
   installRequest,
   installedText,
   lookFailed,
+  launchWaitOver,
   noteLines,
   NO_BACKUP,
   resetSettingsCall,
@@ -270,14 +271,12 @@ let ut99Wired = false;
 // or running: a process lookup, no network.
 const GAME_POLL_MS = 3000;
 
-// How long Launching waits for the game to appear.
-const LAUNCH_WAIT_MS = 30000;
-
 // The next look at the game, while one is due.
 let gamePoll: number | null = null;
 
-// When the last Launching began.
-let launchedAt = 0;
+// When the launch command of the last Launching answered that the game was
+// started; null while it still runs.
+let launchedAt: number | null = null;
 
 // Cancel is offered only for an install started from this window, and only
 // until its point of no return.
@@ -300,7 +299,14 @@ export async function initUt99(): Promise<void> {
   if (view) initUt99Results(view);
   // A refused start re-reads the local status: a game started outside the
   // launcher then shows as Playing.
-  initUt99AimTrainer({ starting: startLaunching, failed: () => { stopLaunching(); void refreshAfterGame(); } });
+  initUt99AimTrainer({
+    starting: startLaunching,
+    started: launchStarted,
+    failed: () => {
+      stopLaunching();
+      void refreshAfterGame();
+    },
+  });
   // A step that may have moved the step backup ended: the note's Undo goes
   // before the tab is drawn again, until the list is read again.
   const readAfterStep = (): Promise<string | null | undefined> => {
@@ -453,14 +459,41 @@ export async function renderUt99(): Promise<void> {
   await refreshUt99();
 }
 
+// Counts the statuses kept and the status reads asked for. A read runs on a
+// thread of its own, so reads asked one after another can answer in another
+// order: an answer older than the newest read or the status kept since is
+// dropped (readStatus).
+let statusSeq = 0;
+
 // Keep a status; a recovery it reports is a result of its own.
 function keepRecovered(s: Ut99Status): void {
+  statusSeq++;
   ut99.status = s;
   // A status that was read says whether the game runs.
   ut99.look = GAME_KNOWN;
+  sayRecovered(s);
+}
+
+function sayRecovered(s: Ut99Status): void {
   if (s.recovered) {
     showResult("recovered", escape(s.recovered));
     treeChanged();
+  }
+}
+
+// Reads the install status; null when a newer read was asked or a newer
+// status kept meanwhile. A recovery the dropped answer reports is still
+// said: only that read did it.
+async function readStatus(): Promise<Ut99Status | null> {
+  const mine = ++statusSeq;
+  try {
+    const s = await invoke<Ut99Status>("ut99_status");
+    if (mine === statusSeq) return s;
+    sayRecovered(s);
+    return null;
+  } catch (err) {
+    if (mine === statusSeq) throw err;
+    return null;
   }
 }
 
@@ -556,13 +589,15 @@ async function refreshUt99(): Promise<void> {
   // while (it finishes an interrupted switch).
   drawUt99();
   try {
-    const s = await invoke<Ut99Status>("ut99_status");
+    const s = await readStatus();
     if (mine !== ut99Refresh) return;
-    keepRecovered(s);
+    if (s) {
+      keepRecovered(s);
+      if (s.game_running) followGame();
+    }
     void refreshUt99Mouse();
     void readUt99Backups();
     void refreshUt99AimTrainer();
-    if (s.game_running) followGame();
     ut99.statusError = null;
   } catch (err) {
     if (mine !== ut99Refresh) return;
@@ -1294,6 +1329,7 @@ async function launchUt99(): Promise<void> {
   startLaunching();
   try {
     await invoke("ut99_launch");
+    launchStarted();
     // Play may have set settings the launcher keeps at PG's value: say so, from the
     // settings list this session already holds (no network).
     void refreshUt99SettingsCheckLocal();
@@ -1314,10 +1350,15 @@ function gameOpen(): boolean {
 // game is seen. A start is an action: what the tab said before goes.
 function startLaunching(): void {
   ut99.launching = true;
-  launchedAt = Date.now();
+  launchedAt = null;
   startUt99Action();
   drawUt99();
   followGame();
+}
+
+// The launch command started the game: the wait for it to appear begins.
+function launchStarted(): void {
+  launchedAt = Date.now();
 }
 
 // The start failed before the game could appear.
@@ -1343,7 +1384,7 @@ async function lookForGame(): Promise<void> {
     // wait for a launch is over, the state is unknown: Play and everything
     // that needs the game closed stay off until a look succeeds, and the
     // tab, drawn from that state, says so.
-    const waited = ut99.launching && Date.now() - launchedAt >= LAUNCH_WAIT_MS;
+    const waited = ut99.launching && launchWaitOver(launchedAt, Date.now());
     if (waited) ut99.launching = false;
     const wasUnknown = ut99.look.unknown;
     ut99.look = lookFailed(ut99.look, waited);
@@ -1365,7 +1406,7 @@ async function lookForGame(): Promise<void> {
     return;
   }
   if (ut99.launching) {
-    if (Date.now() - launchedAt < LAUNCH_WAIT_MS) return followGame();
+    if (!launchWaitOver(launchedAt, Date.now())) return followGame();
     ut99.launching = false;
     showResult("tab", `<span class="ut99-danger">Unreal Tournament didn't start within 30 seconds.</span>`);
     drawUt99();
@@ -1378,7 +1419,8 @@ async function lookForGame(): Promise<void> {
 // settings check uses the list this session already holds.
 async function refreshAfterGame(): Promise<void> {
   try {
-    keepRecovered(await invoke<Ut99Status>("ut99_status"));
+    const s = await readStatus();
+    if (s) keepRecovered(s);
     ut99.statusError = null;
   } catch (err) {
     ut99.statusError = String(err);

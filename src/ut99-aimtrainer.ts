@@ -26,8 +26,9 @@ const trainer = {
 };
 let wired = false;
 let asked = 0;
-// The tab's Launching state: begun on a click, ended when the start fails.
-let launch = { starting: () => {}, failed: () => {} };
+// The tab's Launching state: begun on a click, its wait for the game begun
+// once the start command answered, ended when the start fails.
+let launch = { starting: () => {}, started: () => {}, failed: () => {} };
 
 function escape(value: string): string {
   return value
@@ -89,6 +90,7 @@ async function startTrainer(): Promise<void> {
   launch.starting();
   try {
     await invoke("ut99_aimtrainer_launch");
+    launch.started();
   } catch (err) {
     showResult("trainer", `<div class="warn">${escape(String(err))}</div>`);
     launch.failed();
@@ -98,9 +100,9 @@ async function startTrainer(): Promise<void> {
   await refreshUt99AimTrainer();
 }
 
-// Wires the button; `hooks` begin and end the tab's Launching state. Called
-// once at launcher start.
-export function initUt99AimTrainer(hooks: { starting: () => void; failed: () => void }): void {
+// Wires the button; `hooks` begin the tab's Launching state, begin its wait
+// for the game and end it. Called once at launcher start.
+export function initUt99AimTrainer(hooks: { starting: () => void; started: () => void; failed: () => void }): void {
   if (wired) return;
   wired = true;
   launch = hooks;

@@ -555,20 +555,33 @@ fn per_user_base(local_app_data: Option<OsString>, profile: Option<OsString>) ->
         .unwrap_or_default()
 }
 
-/// Whether `name` is something an earlier, unfinished attempt of a fresh
-/// install leaves in the root (a partial download, a partial build, a tree
-/// whose deletion stopped part-way: folders), or one of the files that say
-/// the launcher made such a tree (`file`). It counts as such only in a root
-/// the launcher made ([`check_fresh_root`]).
-fn is_own_leftover(name: &std::ffi::OsStr, file: bool) -> bool {
-    let root = Path::new("");
+/// The note a switch writes into the install root beside the previous build
+/// it sets aside as `game.old`.
+const OLD_NOTE: &str = "game.old.set-aside-by-the-launcher";
+
+/// Whether `name` in the install root `root` is something the launcher
+/// itself leaves there, which a fresh install goes in beside: what an
+/// earlier, unfinished attempt left (a partial download, a partial build, a
+/// tree whose deletion stopped part-way: folders, and the files that say
+/// the launcher made such a tree, `file`), and what an install leaves when
+/// only its `game` folder was deleted: the previous build (when it is one
+/// of the launcher's, [`check_previous_build`]) with its note, the kept
+/// folder and the settings backups, which the install leaves as they are.
+/// It counts as such only in a root the launcher made
+/// ([`check_fresh_root`]).
+fn is_own_leftover(root: &Path, name: &std::ffi::OsStr, file: bool) -> bool {
+    let at = Path::new("");
     if file {
-        return Some(name) == staging_mark(root).file_name()
-            || Some(name) == retiring_mark(root).file_name();
+        return Some(name) == staging_mark(at).file_name()
+            || Some(name) == retiring_mark(at).file_name()
+            || name == OLD_NOTE;
     }
     name == DOWNLOADS
-        || Some(name) == staging_dir(root).file_name()
-        || Some(name) == retired_dir(root).file_name()
+        || Some(name) == staging_dir(at).file_name()
+        || Some(name) == retired_dir(at).file_name()
+        || Some(name) == kept_dir(at).file_name()
+        || name == ncp_host::ut99::backup::BACKUPS
+        || (Some(name) == old_dir(at).file_name() && check_previous_build(root).is_ok())
 }
 
 /// Whether `path` names a network share (`\\server\share`, `\\?\UNC\...`) or
@@ -642,12 +655,13 @@ fn check_path_shape(root: &Path) -> Result<(), String> {
 /// Refuse a folder a fresh install must not go into: a path of a shape the
 /// launcher never uses ([`check_path_shape`]), a path inside a UT4
 /// install, a file, or a folder that already holds anything other than
-/// what an earlier unfinished attempt left there.
+/// what the launcher itself left there.
 ///
 /// Such leftovers ([`is_own_leftover`]) count only in a root the launcher
-/// made, one whose `downloads` holds [`MARKER`]. Each must be a folder
-/// itself, not a link to one. In any other folder they are the player's, and
-/// the folder is refused untouched.
+/// made, one whose `downloads` holds [`MARKER`]. Each must be a folder or
+/// file itself, not a link. In any other folder they are the player's, and
+/// the folder is refused untouched. In the launcher's own folder the
+/// refusal names what is in the way.
 fn check_fresh_root(root: &Path) -> Result<(), String> {
     check_path_shape(root)?;
     if ncp_host::check_install(root, PathBuf::new()).is_some() {
@@ -673,8 +687,15 @@ fn check_fresh_root(root: &Path) -> Result<(), String> {
                 let leftover = owned
                     && entry.file_type().is_ok_and(|t| {
                         (t.is_dir() || t.is_file())
-                            && is_own_leftover(&entry.file_name(), t.is_file())
+                            && is_own_leftover(root, &entry.file_name(), t.is_file())
                     });
+                if !leftover && owned {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    return Err(format!(
+                        "the launcher can't install beside {name} in that folder — move {name} out of it and click Install again, or pick another folder for UT99"
+                    ));
+                }
                 if !leftover {
                     return Err(
                         "that folder isn't empty — pick an empty folder (or a new one) for UT99"
@@ -1728,11 +1749,27 @@ impl Download {
 /// a folder the launcher can prove it made, and nothing else is running, a
 /// switch that was interrupted there is finished or undone first, once the
 /// game is closed; a folder it can't prove is left as it is and the status
-/// says so.
+/// says so. Read on a blocking thread: finishing a switch moves folders.
 #[tauri::command]
-pub fn ut99_status(app: AppHandle) -> Result<Ut99Status, String> {
-    let path = state::path(&app)?;
-    let root = state::read(&path)?.install_path;
+pub async fn ut99_status(app: AppHandle) -> Result<Ut99Status, String> {
+    status_off_main(state::path(&app)?, game_running_in).await
+}
+
+/// [`ut99_status`] with the state file `state_file` and `running` asked
+/// whether the game runs from a root.
+async fn status_off_main(
+    state_file: PathBuf,
+    running: fn(&Path) -> bool,
+) -> Result<Ut99Status, String> {
+    tauri::async_runtime::spawn_blocking(move || status_at(&state_file, running))
+        .await
+        .map_err(|e| format!("reading the UT99 status failed to run: {e}"))?
+}
+
+/// What [`status_off_main`] runs on its blocking thread. The install slot is
+/// claimed and released here, never held across an await.
+fn status_at(path: &Path, running: fn(&Path) -> bool) -> Result<Ut99Status, String> {
+    let root = state::read(path)?.install_path;
     let recovered = match root {
         Some(root)
             if matches!(
@@ -1741,13 +1778,13 @@ pub fn ut99_status(app: AppHandle) -> Result<Ut99Status, String> {
             ) =>
         {
             match InstallSlot::claim() {
-                Ok(_slot) => status_recovery(&path, &root, || game_running_in(&root))?,
+                Ok(_slot) => status_recovery(path, &root, || running(&root))?,
                 Err(_) => None,
             }
         }
         _ => None,
     };
-    current_status(&path, recovered)
+    current_status_with(path, recovered, system_runtime(), running)
 }
 
 /// The status's recovery in `root` ([`recover_and_sync_with`]); the caller holds
@@ -4369,31 +4406,50 @@ fn installed_text(installed: vcruntime::Installed) -> &'static str {
 }
 
 /// Go back to the build kept from before the last update. With `backup`,
-/// the settings of the game in use are backed up first.
+/// the settings of the game in use are backed up first. The trees are
+/// swapped on a blocking thread.
 #[tauri::command]
-pub fn ut99_revert(app: AppHandle, backup: bool) -> Result<Ut99Status, String> {
+pub async fn ut99_revert(app: AppHandle, backup: bool) -> Result<Ut99Status, String> {
+    revert_claimed(state::path(&app)?, backup, game_running_in).await
+}
+
+/// [`ut99_revert`] with the state file `state_file` and `game_running`
+/// asked whether the game runs from a root. The install slot is claimed
+/// first; the blocking thread holds its own handle of it, and the checks
+/// that guard the swap run there, right before it ([`revert_held`]). The
+/// status afterwards is read there too.
+async fn revert_claimed(
+    state_file: PathBuf,
+    backup: bool,
+    game_running: fn(&Path) -> bool,
+) -> Result<Ut99Status, String> {
     let slot = InstallSlot::claim()?;
-    let path = state::path(&app)?;
-    let kept = KeptBefore::count(&path);
-    let (root, summary) = revert_held(
-        &path,
-        &slot,
-        backup,
-        ncp_host::disk::available_space,
-        game_running_in,
-    )?;
-    // Released first: the status reports a held slot as "busy".
+    let held = slot.share();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let kept = KeptBefore::count(&state_file);
+        let (root, summary) = revert_held(
+            &state_file,
+            &held,
+            backup,
+            ncp_host::disk::available_space,
+            game_running,
+        )?;
+        drop(held);
+        let mut status = current_status_with(&state_file, None, system_runtime(), game_running)?;
+        status.kept_moved = kept.moved(&state_file);
+        status.set_aside = summary.set_aside.map(|folder| {
+            folder
+                .strip_prefix(&root)
+                .unwrap_or(&folder)
+                .display()
+                .to_string()
+        });
+        Ok::<_, String>(status)
+    })
+    .await
+    .map_err(|e| format!("going back to the previous build failed to run: {e}"));
     drop(slot);
-    let mut status = current_status(&path, None)?;
-    status.kept_moved = kept.moved(&path);
-    status.set_aside = summary.set_aside.map(|folder| {
-        folder
-            .strip_prefix(&root)
-            .unwrap_or(&folder)
-            .display()
-            .to_string()
-    });
-    Ok(status)
+    status?
 }
 
 /// [`ut99_revert`] with the install slot `slot` held: once the previous
@@ -4482,18 +4538,36 @@ fn revert_listing(
     Ok((root, summary))
 }
 
-/// Delete the build kept from before the last update, to free its disk space.
+/// Delete the build kept from before the last update, to free its disk
+/// space. Deleted on a blocking thread.
 #[tauri::command]
-pub fn ut99_discard_previous(app: AppHandle) -> Result<Ut99Status, String> {
+pub async fn ut99_discard_previous(app: AppHandle) -> Result<Ut99Status, String> {
+    discard_claimed(state::path(&app)?, game_running_in).await
+}
+
+/// [`ut99_discard_previous`] with the state file `state_file` and
+/// `game_running` asked whether the game runs from a root. The install slot
+/// is claimed first; the blocking thread holds its own handle of it, and
+/// the checks that guard the deletion run there, right before it
+/// ([`discard_previous`]). The status afterwards is read there too.
+async fn discard_claimed(
+    state_file: PathBuf,
+    game_running: fn(&Path) -> bool,
+) -> Result<Ut99Status, String> {
     let slot = InstallSlot::claim()?;
-    let path = state::path(&app)?;
-    let kept = KeptBefore::count(&path);
-    discard_previous(&path, &slot, game_running_in)?;
-    // Released first: the status reports a held slot as "busy".
+    let held = slot.share();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let kept = KeptBefore::count(&state_file);
+        discard_previous(&state_file, &held, game_running)?;
+        drop(held);
+        let mut status = current_status_with(&state_file, None, system_runtime(), game_running)?;
+        status.kept_moved = kept.moved(&state_file);
+        Ok::<_, String>(status)
+    })
+    .await
+    .map_err(|e| format!("deleting the previous build failed to run: {e}"));
     drop(slot);
-    let mut status = current_status(&path, None)?;
-    status.kept_moved = kept.moved(&path);
-    Ok(status)
+    status?
 }
 
 /// What going back says while the game runs.
@@ -5842,8 +5916,160 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, staging_dir(&root)).unwrap();
 
         let err = check_fresh_root(&root).unwrap_err();
-        assert!(err.contains("isn't empty"), "{err}");
+        assert!(err.contains("beside game.new"), "{err}");
         assert_eq!(fs::read(elsewhere.join("mine.txt")).unwrap(), b"mine");
+    }
+
+    /// An install the launcher made, with a settings backup, a previous
+    /// build set aside by an update, a file in kept and a download, whose
+    /// `game` folder the player then deleted. Returns (root, state file).
+    fn game_deleted(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        let root = crate::ut99::boundary_tests::installed(dir.path());
+        let state_file = abs(dir, STATE_FILE);
+        fs::create_dir_all(root.join(DOWNLOADS)).unwrap();
+        fs::write(owner::marker_path(&root), MARKER_TEXT).unwrap();
+        state::update(&state_file, |s| {
+            s.install_path = Some(root.clone());
+            s.installed_build = Some(installed_from(&crate::ut99::boundary_tests::record()));
+        })
+        .unwrap();
+        switch_backup(
+            &state_file,
+            &root,
+            ncp_host::ut99::backup::Reason::CleanReinstall,
+            |_| None,
+            |_| false,
+        )
+        .unwrap()
+        .expect("a backup");
+        COMMITTED.store(false, Ordering::Release);
+        build_and_switch(
+            &root,
+            false,
+            MayReplace::Any,
+            None,
+            &crate::ut99::boundary_tests::Slot,
+            || false,
+            |staging| Ok(staged(staging, &GAME_FILES)),
+            |_| {},
+        )
+        .unwrap();
+        let kept = kept_dir(&root).join("v469f-rc7").join("System");
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("Mine.ini"), b"[Mine]").unwrap();
+        fs::write(root.join(DOWNLOADS).join("patch.zip"), b"zip").unwrap();
+        fs::remove_dir_all(game_dir(&root)).unwrap();
+        (root, state_file)
+    }
+
+    /// Everything in `root` but `game`, with each file's bytes.
+    fn beside_game(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        snapshot(root)
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with(game_dir(root)))
+            .collect()
+    }
+
+    /// The player deleted only the `game` folder: the tab says to install
+    /// there again, and Install does. The previous build, its note, kept,
+    /// the backups and the downloads stay as they were; the previous build
+    /// can still be restored and the backup is still listed.
+    #[test]
+    fn install_goes_into_the_launchers_folder_whose_game_was_deleted() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _flags = flags();
+        let dir = tempfile::tempdir().unwrap();
+        let (root, state_file) = game_deleted(&dir);
+        assert!(root.join(OLD_NOTE).is_file(), "the switch wrote its note");
+        let before = beside_game(&root);
+        let status = current_status_with(&state_file, None, None, |_| false).unwrap();
+        assert_eq!(status.refused.as_deref(), Some(gone(&root).as_str()));
+
+        let state = state::read(&state_file).unwrap();
+        let settled = settle_root(&state_file, state, None, false, |_| false).unwrap();
+        assert!(matches!(
+            settled,
+            Settled::Work {
+                first_install: true,
+                ..
+            }
+        ));
+        COMMITTED.store(false, Ordering::Release);
+        build_and_switch(
+            &root,
+            false,
+            MayReplace::Any,
+            None,
+            &crate::ut99::boundary_tests::Slot,
+            || false,
+            |staging| Ok(staged(staging, &GAME_FILES)),
+            |_| {},
+        )
+        .unwrap();
+
+        assert!(game_dir(&root).join(RECORD_FILE).is_file());
+        assert_eq!(
+            beside_game(&root),
+            before,
+            "nothing beside the game changed"
+        );
+        assert_eq!(ncp_host::ut99::backup::list(&root).unwrap().len(), 1);
+        let status = current_status_with(&state_file, None, None, |_| false).unwrap();
+        assert!(
+            status.can_revert,
+            "the previous build can still be restored"
+        );
+        assert!(previous_build_now(&root).unwrap().is_some());
+    }
+
+    /// The same folders without the launcher's marker are the player's: the
+    /// folder is refused and nothing in it changes.
+    #[test]
+    fn the_same_folders_without_the_marker_are_refused() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _flags = flags();
+        let dir = tempfile::tempdir().unwrap();
+        let (root, state_file) = game_deleted(&dir);
+        fs::remove_file(owner::marker_path(&root)).unwrap();
+        let before = snapshot(&root);
+        let err = check_fresh_root(&root).unwrap_err();
+        assert!(err.contains("isn't empty"), "{err}");
+        assert!(prepare_fresh_root(&state_file, &root).is_err());
+        assert_eq!(snapshot(&root), before);
+    }
+
+    /// In the launcher's folder, a link under one of those names, or a
+    /// previous build the launcher did not make, is refused by name and
+    /// left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_or_foreign_leftover_in_the_launchers_folder_is_refused() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _flags = flags();
+        let dir = tempfile::tempdir().unwrap();
+        let (root, state_file) = game_deleted(&dir);
+        for name in ["kept", "backups", "game.old"] {
+            let elsewhere = abs(&dir, &format!("elsewhere-{name}"));
+            fs::rename(root.join(name), &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, root.join(name)).unwrap();
+            let before = snapshot(&elsewhere);
+            let err = check_fresh_root(&root).unwrap_err();
+            assert!(err.contains(&format!("beside {name} ")), "{err}");
+            assert!(prepare_fresh_root(&state_file, &root).is_err());
+            assert_eq!(snapshot(&elsewhere), before, "{name}");
+            fs::remove_file(root.join(name)).unwrap();
+            fs::rename(&elsewhere, root.join(name)).unwrap();
+        }
+        assert!(check_fresh_root(&root).is_ok());
+        fs::remove_file(old_dir(&root).join(RECORD_FILE)).unwrap();
+        let err = check_fresh_root(&root).unwrap_err();
+        assert!(err.contains("beside game.old "), "{err}");
     }
 
     #[test]
@@ -7633,6 +7859,104 @@ mod tests {
         let status = serde_json::to_value(current_status(&state_file, None).unwrap()).unwrap();
         assert_eq!(status["kept_moved"], 0);
         assert!(status.get("kept_files").is_none(), "{status}");
+    }
+
+    // ---- the status, Restore previous build and Delete previous build ----
+
+    /// The threads the game was looked for on by the probes below.
+    static LOOKED_ON: std::sync::Mutex<Vec<std::thread::ThreadId>> =
+        std::sync::Mutex::new(Vec::new());
+
+    fn noted(running: bool) -> bool {
+        LOOKED_ON
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(std::thread::current().id());
+        running
+    }
+
+    fn closed_noted(_: &Path) -> bool {
+        noted(false)
+    }
+
+    fn open_noted(_: &Path) -> bool {
+        noted(true)
+    }
+
+    /// The threads looked on since the last call.
+    fn looked_on() -> Vec<std::thread::ThreadId> {
+        std::mem::take(
+            &mut *LOOKED_ON
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// A command's work as Tauri runs it: a future that may move between
+    /// threads, so no guard that must stay on one is held across an await.
+    fn sent<F: Future + Send>(f: F) -> F {
+        f
+    }
+
+    /// The status, Restore previous build and Delete previous build do their
+    /// file work, and the game checks that guard it, on a blocking thread,
+    /// not on the thread that awaits them (the window's, for a command that
+    /// is not async). Each frees the install slot when it is done, and a
+    /// held slot refuses them at once.
+    #[test]
+    fn the_status_and_the_previous_build_commands_work_off_the_calling_thread() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _flags = flags();
+        let _turn = slot_turn();
+        let here = std::thread::current().id();
+        let elsewhere = |what: &str| {
+            let seen = looked_on();
+            assert!(!seen.is_empty(), "{what}: the game was looked for");
+            assert!(!seen.contains(&here), "{what}: on the calling thread");
+            assert!(!slot_held(), "{what}: the slot is free");
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (root, state_file) = interrupted_switch(&dir);
+        use tauri::async_runtime::block_on;
+        looked_on();
+
+        let status = block_on(sent(status_off_main(state_file.clone(), closed_noted))).unwrap();
+        assert!(status.recovered.unwrap().contains("finished"));
+        assert!(status.can_revert);
+        elsewhere("status");
+
+        let trees = snapshot(&root);
+        let err =
+            block_on(sent(revert_claimed(state_file.clone(), false, open_noted))).unwrap_err();
+        assert_eq!(err, REVERT_WHILE_OPEN);
+        assert_eq!(snapshot(&root), trees, "nothing moved");
+        elsewhere("Restore previous build");
+
+        let err = block_on(sent(discard_claimed(state_file.clone(), open_noted))).unwrap_err();
+        assert_eq!(err, DISCARD_WHILE_OPEN);
+        assert_eq!(snapshot(&root), trees, "nothing moved");
+        elsewhere("Delete previous build");
+
+        let status = block_on(sent(discard_claimed(state_file.clone(), closed_noted))).unwrap();
+        assert!(!old_dir(&root).exists());
+        assert!(!status.can_revert);
+        elsewhere("Delete previous build, closed");
+
+        let other = InstallSlot::claim().unwrap();
+        let refused = [
+            block_on(revert_claimed(state_file.clone(), false, open_noted)),
+            block_on(discard_claimed(state_file.clone(), open_noted)),
+        ];
+        for refused in refused {
+            assert_eq!(refused.unwrap_err(), SLOT_TAKEN);
+        }
+        assert!(
+            looked_on().is_empty(),
+            "refused before anything was looked at"
+        );
+        drop(other);
     }
 
     // ---- PG's file list and the same-build repair ----

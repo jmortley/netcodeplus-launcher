@@ -18,6 +18,8 @@ import {
   gameLine,
   installRequest,
   lookFailed,
+  launchWaitOver,
+  LAUNCH_WAIT_MS,
   noteLines,
   offerOf,
   reinstallAfterQuestion,
@@ -222,6 +224,17 @@ test("a launch whose wait is over without an answer can't tell at once; Launchin
   assert.equal(lookFailed(GAME_KNOWN, true).unknown, true);
   assert.equal(gameHeading(GAME_KNOWN, true, false), "Launching…");
   assert.equal(gameLine(GAME_KNOWN, true, false), "Close UT99 to change settings, import files or install updates.");
+});
+
+test("the 30 seconds Launching waits for the game begin when the launch command has started it", () => {
+  assert.equal(LAUNCH_WAIT_MS, 30000);
+  // The launch command still runs (a slow disk): no deadline, however long.
+  assert.equal(launchWaitOver(null, 0), false);
+  assert.equal(launchWaitOver(null, 10 * 60 * 1000), false);
+  // Started 45 s after the click: the wait ends 30 s after that, not after the click.
+  const started = 45_000;
+  assert.equal(launchWaitOver(started, started + LAUNCH_WAIT_MS - 1), false);
+  assert.equal(launchWaitOver(started, started + LAUNCH_WAIT_MS), true);
 });
 
 test("the note at the top shows each line until it is followed or dismissed", () => {
