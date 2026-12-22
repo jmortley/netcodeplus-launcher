@@ -5,7 +5,8 @@
 //! their other install, and the launcher does not stand in its way. It is
 //! copied when it is a package the game can read at all: at most
 //! [`MAX_PACK_BYTES`], starting with the package tag, with name, import and
-//! export tables that read completely (a port of `read_exports` of
+//! export tables that read completely and within the limits of
+//! [`read_exports`] (a port of `read_exports` of
 //! FragMath's `scripts/ut/assemble-launcher-preset.py`). Its kind follows
 //! from where it goes: a `.utx` from `Textures`, a `.uax` from `Sounds`.
 //! What it holds is not judged. Where it may go (never over a file, never
@@ -21,6 +22,21 @@ const PACKAGE_TAG: u32 = 0x9E2A_83C1;
 
 /// The most entries a table may have; real packs have a few hundred.
 const MAX_TABLE: usize = 100_000;
+
+/// The most outers one object's chain may have: real packs have one at
+/// most (a group). A chain longer than this, or one that loops, is refused.
+const MAX_OUTER_DEPTH: usize = 16;
+
+/// The longest name a pack may hold, in bytes: the game's own limit is 63,
+/// the longest in real packs 37.
+const MAX_NAME_LEN: usize = 256;
+
+/// The most memory the names of the objects listed may take, each name
+/// counted as its bytes plus the size of a `String` ([`name_cost`]): real
+/// packs need under 64 KiB. The list copies a name once for every object
+/// whose chain holds it, so without this bound a few long names shared by
+/// many objects would take far more memory than the pack's own size.
+const MAX_BUILT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Why a pack is not copied.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -99,14 +115,30 @@ fn table(data: &[u8], at: usize) -> Option<(usize, usize)> {
     (count <= MAX_TABLE && offset <= data.len()).then_some((count, offset))
 }
 
-fn name_at(names: &[String], index: i64) -> Option<&str> {
-    names.get(usize::try_from(index).ok()?).map(String::as_str)
+/// The index into `names` of name number `index` of the file, when there
+/// is one.
+fn name_index(names: &[String], index: i64) -> Option<usize> {
+    usize::try_from(index).ok().filter(|&i| i < names.len())
+}
+
+/// What a name copied into the list counts against [`MAX_BUILT_BYTES`]:
+/// its bytes and its `String`.
+fn name_cost(name: &str) -> usize {
+    name.len() + std::mem::size_of::<String>()
 }
 
 /// The objects the package in `data` defines, from its name, import and
-/// export tables. `None` when it is not a package or its tables don't read.
+/// export tables. `None` when it is not a package, its tables don't read,
+/// or it is over a limit: a name longer than [`MAX_NAME_LEN`], a chain of
+/// outers longer than [`MAX_OUTER_DEPTH`] (or one that loops), or names
+/// that would take more than [`MAX_BUILT_BYTES`] in the list.
 #[must_use]
 pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
+    read_with(data, MAX_BUILT_BYTES)
+}
+
+/// [`read_exports`] with `max_built` in place of [`MAX_BUILT_BYTES`].
+fn read_with(data: &[u8], max_built: usize) -> Option<Vec<Export>> {
     let mut head = Cursor { data, pos: 0 };
     if u32::from_le_bytes(data.get(..4)?.try_into().ok()?) != PACKAGE_TAG {
         return None;
@@ -117,6 +149,8 @@ pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
     let (export_count, export_offset) = table(data, 20)?;
     let (import_count, import_offset) = table(data, 28)?;
 
+    // Each name is read once, so the table takes memory in proportion to
+    // the file; the tables below hold indices into it, not copies.
     let mut c = Cursor {
         data,
         pos: name_offset,
@@ -135,11 +169,14 @@ pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
             raw
         };
         let raw = raw.strip_suffix(&[0]).unwrap_or(raw);
+        if raw.len() > MAX_NAME_LEN {
+            return None;
+        }
         names.push(raw.iter().map(|&b| char::from(b)).collect::<String>());
         c.skip(4)?;
     }
 
-    // (class name, object name, outer)
+    // (object name, outer)
     let mut imports = Vec::with_capacity(import_count);
     let mut c = Cursor {
         data,
@@ -147,10 +184,10 @@ pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
     };
     for _ in 0..import_count {
         c.compact()?;
-        let class = name_at(&names, c.compact()?)?.to_string();
+        name_index(&names, c.compact()?)?;
         let outer = c.i32()?;
-        let object = name_at(&names, c.compact()?)?.to_string();
-        imports.push((class, object, outer));
+        let object = name_index(&names, c.compact()?)?;
+        imports.push((object, outer));
     }
 
     // (class index, outer, object name)
@@ -163,7 +200,7 @@ pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
         let class = c.compact()?;
         c.compact()?;
         let outer = c.i32()?;
-        let name = name_at(&names, c.compact()?)?.to_string();
+        let name = name_index(&names, c.compact()?)?;
         c.skip(4)?;
         if c.compact()? > 0 {
             c.compact()?;
@@ -171,43 +208,51 @@ pub fn read_exports(data: &[u8]) -> Option<Vec<Export>> {
         raw.push((class, outer, name));
     }
 
-    let import = |index: i64| -> Option<&(String, String, i32)> {
-        imports.get(usize::try_from(-index - 1).ok()?)
+    let import =
+        |index: i64| -> Option<&(usize, i32)> { imports.get(usize::try_from(-index - 1).ok()?) };
+    // Every name copied into the list is paid for here first.
+    let mut budget = max_built;
+    let mut copy = |name: &str| -> Option<String> {
+        budget = budget.checked_sub(name_cost(name))?;
+        Some(name.to_string())
     };
-    raw.iter()
-        .map(|(class, outer, name)| {
-            let mut path = vec![name.clone()];
-            let mut at = *outer;
-            let mut steps = 0;
-            while at > 0 && steps < raw.len() {
-                let (_, next, n) = raw.get(usize::try_from(at - 1).ok()?)?;
-                path.push(n.clone());
-                at = *next;
-                steps += 1;
+    let mut out = Vec::with_capacity(raw.len());
+    for (class, outer, name) in &raw {
+        let mut path = vec![copy(&names[*name])?];
+        let mut at = *outer;
+        while at > 0 {
+            // A chain that loops grows past the limit too.
+            if path.len() > MAX_OUTER_DEPTH {
+                return None;
             }
-            path.reverse();
-            let (class_name, class_package, local) = match *class {
-                0 => ("Class".to_string(), None, true),
-                i if i < 0 => {
-                    let (_, object, outer) = import(i)?;
-                    let package = (*outer < 0)
-                        .then(|| import(i64::from(*outer)).map(|(_, p, _)| p.clone()))
-                        .flatten();
-                    (object.clone(), package, false)
-                }
-                i => {
-                    let (_, _, n) = raw.get(usize::try_from(i - 1).ok()?)?;
-                    (n.clone(), None, true)
-                }
-            };
-            Some(Export {
-                path,
-                class_package,
-                class: class_name,
-                local_class: local,
-            })
-        })
-        .collect()
+            let (_, next, n) = raw.get(usize::try_from(at - 1).ok()?)?;
+            path.push(copy(&names[*n])?);
+            at = *next;
+        }
+        path.reverse();
+        let (class_name, class_package, local) = match *class {
+            0 => (copy("Class")?, None, true),
+            i if i < 0 => {
+                let (object, outer) = import(i)?;
+                let package = match (*outer < 0).then(|| import(i64::from(*outer))).flatten() {
+                    Some((p, _)) => Some(copy(&names[*p])?),
+                    None => None,
+                };
+                (copy(&names[*object])?, package, false)
+            }
+            i => {
+                let (_, _, n) = raw.get(usize::try_from(i - 1).ok()?)?;
+                (copy(&names[*n])?, None, true)
+            }
+        };
+        out.push(Export {
+            path,
+            class_package,
+            class: class_name,
+            local_class: local,
+        });
+    }
+    Some(out)
 }
 
 /// Check that `data` is a pack the import may copy (see the module docs).
@@ -381,6 +426,96 @@ pub(crate) mod tests {
         assert_eq!(check(&pack), Err(PackRefused::TooLarge));
         pack.truncate(MAX_PACK_BYTES as usize);
         assert_eq!(check(&pack), Ok(()));
+    }
+
+    /// `read` on its own thread, failing the test when it takes longer than
+    /// a few seconds instead of hanging it.
+    fn timed(pack: Vec<u8>) -> Option<Vec<Export>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_exports(&pack));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading the pack took too long")
+    }
+
+    /// Imports for packs whose objects are textures (class import -3).
+    const TEXTURE_IMPORTS: [(&str, &str, i32, &str); 3] = [
+        ("Core", "Package", 0, "Core"),
+        ("Core", "Package", 0, "Engine"),
+        ("Core", "Class", -2, "Texture"),
+    ];
+
+    /// Each object's outer is the next one, the last's the first: no chain
+    /// ends. Refused, and fast, however many objects there are.
+    #[test]
+    fn outers_forming_a_loop_are_refused() {
+        assert_eq!(
+            check(&package(&TEXTURE_IMPORTS, &[(-3, 2, "A"), (-3, 1, "B")])),
+            Err(PackRefused::Unreadable)
+        );
+        let n: i32 = 20_000;
+        let exports: Vec<(i64, i32, &str)> = (0..n).map(|i| (-3, (i + 1) % n + 1, "T")).collect();
+        assert_eq!(timed(package(&TEXTURE_IMPORTS, &exports)), None);
+    }
+
+    /// Many objects sharing one name of the longest length allowed: each
+    /// would get its own copy of it, more than [`MAX_BUILT_BYTES`] in all.
+    #[test]
+    fn many_objects_with_a_long_name_are_refused() {
+        let long = "x".repeat(MAX_NAME_LEN);
+        let exports = vec![(-3, 0, long.as_str()); MAX_TABLE];
+        let pack = package(&TEXTURE_IMPORTS, &exports);
+        assert!(pack.len() as u64 <= MAX_PACK_BYTES);
+        assert_eq!(timed(pack), None);
+    }
+
+    #[test]
+    fn a_name_longer_than_the_limit_is_refused() {
+        let long = "x".repeat(MAX_NAME_LEN + 1);
+        let pack = package(&TEXTURE_IMPORTS, &[(-3, 0, long.as_str())]);
+        assert_eq!(check(&pack), Err(PackRefused::Unreadable));
+    }
+
+    /// A chain of `outers` groups, each inside the one before, with a
+    /// texture in the innermost.
+    fn chain(outers: usize) -> Vec<u8> {
+        let names: Vec<String> = (0..=outers).map(|i| format!("G{i}")).collect();
+        let exports: Vec<(i64, i32, &str)> = (0..=outers)
+            .map(|i| (-3, i32::try_from(i).unwrap(), names[i].as_str()))
+            .collect();
+        package(&TEXTURE_IMPORTS, &exports)
+    }
+
+    #[test]
+    fn a_chain_deeper_than_the_limit_is_refused() {
+        assert_eq!(
+            check(&chain(MAX_OUTER_DEPTH + 1)),
+            Err(PackRefused::Unreadable)
+        );
+    }
+
+    /// A pack right at every limit reads whole.
+    #[test]
+    fn a_pack_at_the_limits_reads() {
+        let exports = timed(chain(MAX_OUTER_DEPTH)).unwrap();
+        assert_eq!(exports.last().unwrap().path.len(), MAX_OUTER_DEPTH + 1);
+
+        let long = "x".repeat(MAX_NAME_LEN);
+        let pack = package(&TEXTURE_IMPORTS, &[(-3, 0, long.as_str())]);
+        assert_eq!(read_exports(&pack).unwrap()[0].path, [long.as_str()]);
+
+        // As many copies as fit exactly in the limit, and one byte less.
+        let exports = vec![(-3, 0, long.as_str()); 1000];
+        let pack = package(&TEXTURE_IMPORTS, &exports);
+        let read = read_with(&pack, usize::MAX).unwrap();
+        let cost: usize = read
+            .iter()
+            .flat_map(|e| e.path.iter().chain([&e.class]).chain(&e.class_package))
+            .map(|n| name_cost(n))
+            .sum();
+        assert_eq!(read_with(&pack, cost), Some(read));
+        assert_eq!(read_with(&pack, cost - 1), None);
     }
 
     /// Every pack PG's preset ships reads, with the classes FragMath's
