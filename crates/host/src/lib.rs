@@ -16,6 +16,7 @@
 
 pub mod compat;
 pub mod config;
+pub mod convergence_install;
 pub mod disk;
 pub mod dotnet;
 pub mod editor;
@@ -24,6 +25,7 @@ pub mod elevate;
 mod error;
 pub mod extract;
 mod fs_util;
+pub mod game_folder_lock;
 pub mod install;
 pub mod launch;
 // Linux (Wine/Lutris) support — pure path/argv helpers. Compiled on every
@@ -70,9 +72,9 @@ pub use crate::install::{
     UtInstall,
 };
 pub use crate::launch::{
-    affinity_presets, launch, logical_cpus, parse_mask_hex, priority_from_label, with_dx12,
-    with_window_mode, AffinityPreset, LaunchOptions, LinuxLaunchSettings, Priority, DX12_ARG,
-    WINDOWED_ARG,
+    affinity_presets, launch, launch_owned, logical_cpus, parse_mask_hex, priority_from_label,
+    with_dx12, with_window_mode, AffinityPreset, LaunchOptions, LinuxLaunchSettings,
+    OwnedLaunchError, Priority, DX12_ARG, WINDOWED_ARG,
 };
 pub use crate::lock_holders::{programs_holding_files_under, LockHolder};
 pub use crate::openal_install::{

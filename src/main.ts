@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { confirm, message, open } from "@tauri-apps/plugin-dialog";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import {
   isPermissionGranted,
@@ -155,6 +155,25 @@ interface AffinityPreset {
   mask_hex: string;
 }
 
+interface ConvergenceStatus {
+  offered: boolean;
+  version: string | null;
+  installed: boolean | null;
+  preview: boolean;
+}
+
+interface VoiceLaunchOutcome {
+  outcome: "started" | "failed" | "uncertain";
+  status_file: string | null;
+  affinity_warning: boolean;
+  message: string | null;
+  reason: string | null;
+}
+
+type SelectedLaunchOutcome =
+  | { mode: "normal"; affinity_warning: false }
+  | { mode: "voice"; affinity_warning: boolean; friends_warning?: string };
+
 interface LauncherState {
   install_path: string | null;
   launch_profile_label: string | null;
@@ -163,6 +182,8 @@ interface LauncherState {
   launch_window_action: string;
   launch_windowed?: boolean;
   launch_dx12?: boolean;
+  convergence_voice_enabled?: boolean;
+  convergence_friends_enabled?: boolean;
   ut4stats_playerid: string | null;
   ut4stats_playername: string | null;
   launcher_token: string | null;
@@ -431,6 +452,10 @@ const state = {
   // Start the game on the DirectX 12 renderer (default OFF; mirrors launch_dx12).
   // Added by the backend as -dx12, the same way as the windowed switch.
   launchDx12: false,
+  // Per-user opt-in for the optional Convergence voice addon. The backend still
+  // verifies the current signed install before every voice-enabled launch.
+  convergenceVoice: false,
+  convergenceFriends: false,
   linkedId: null as string | null,
   linkedName: null as string | null,
   launcherToken: null as string | null,
@@ -2421,6 +2446,76 @@ function persist() {
   }).catch((err) => console.error("save_launch_prefs failed:", err));
 }
 
+function openLauncherLoginForVoice(
+  sourceStatus: HTMLElement | null,
+  message = "Sign in here once, then start the game again. This same launcher session logs in both UT4 and the Convergence voice addon.",
+): void {
+  switchView("home");
+  renderDashAccount();
+  const authStatus = document.getElementById("ut4-auth-status");
+  if (authStatus) authStatus.innerHTML = `<span class="warn">${escape(message)}</span>`;
+  if (sourceStatus && sourceStatus !== authStatus)
+    sourceStatus.innerHTML = `<span class="warn">${escape(message)}</span>`;
+  const user = document.getElementById("ut4-user") as HTMLInputElement | null;
+  user?.scrollIntoView({ block: "center" });
+  user?.focus();
+}
+
+async function launchSelectedGame(
+  di: DetectedInstall,
+  args: string[],
+  sourceStatus: HTMLElement | null,
+): Promise<SelectedLaunchOutcome | undefined> {
+  if (state.convergenceVoice) {
+    if (!state.ut4?.logged_in) {
+      openLauncherLoginForVoice(sourceStatus);
+      return undefined;
+    }
+    const outcome = await invoke<VoiceLaunchOutcome>("launch_game_with_voice", {
+      executable: di.install.executable,
+      args,
+      priority: state.priority,
+      affinityMaskHex: state.affinityHex || null,
+      windowAction: state.convergenceFriends && state.launchWindowAction === "close" ? "minimize" : state.launchWindowAction,
+      voiceOptIn: true,
+    });
+    if (outcome.outcome !== "started") {
+      const status = outcome.status_file ? ` Status file: ${outcome.status_file}.` : "";
+      const detail = outcome.reason ?? outcome.message ?? "voice worker did not confirm launch";
+      throw new Error(
+        outcome.outcome === "uncertain"
+          ? `Convergence launch is uncertain: ${detail}. Do not retry; the game may already have started.${status}`
+          : `Convergence launch failed: ${detail}.${status}`,
+      );
+    }
+    let friends_warning: string | undefined;
+    if (state.convergenceFriends) {
+      try {
+        await invoke("open_convergence_friends_window");
+      } catch (err) {
+        friends_warning = `UT4 started, but Convergence Friends List could not open: ${String(err)}`;
+        try {
+          await message(friends_warning, { title: "Convergence Friends List", kind: "warning" });
+        } catch (dialogError) {
+          console.error("Could not display friends window warning:", dialogError);
+        }
+      }
+    }
+    return { mode: "voice", affinity_warning: outcome.affinity_warning, friends_warning };
+  }
+
+  const auth = await ut4AuthArgs(di.install.root);
+  await invoke("launch_game", {
+    executable: di.install.executable,
+    args: [...args, ...auth.args],
+    priority: state.priority,
+    affinityMaskHex: state.affinityHex || null,
+    windowAction: state.launchWindowAction,
+    env: auth.env,
+  });
+  return { mode: "normal", affinity_warning: false };
+}
+
 // `aimTrainer` (the hero's AIM TRAINER button) adds -ncpaimtrain: NetcodePlus waits
 // for sign-in and the cloud profile exactly as it does for a Join, then opens its
 // local aim practice from the main menu.
@@ -2496,32 +2591,27 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
     di.profiles.find((p) => p.label === state.profileLabel) ?? di.profiles[selectedProfileIndex(di)];
   const status = document.getElementById("launch-status")!;
 
-  status.textContent = "Launching…";
-  let auth: Ut4AuthLaunch;
+  status.textContent = state.convergenceVoice ? "Starting UT4 with Convergence voice…" : "Launching…";
   try {
-    auth = await ut4AuthArgs(di.install.root);
-  } catch (err) {
-    if (handleReloginError(err, null)) return;
-    status.innerHTML = `<span class="warn">UT4 login failed: ${escape(String(err))}</span>`;
-    return;
-  }
-  try {
-    await invoke("launch_game", {
-      executable: di.install.executable,
-      args: [...profile.args, ...auth.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])],
-      priority: state.priority,
-      affinityMaskHex: state.affinityHex || null,
-      windowAction: state.launchWindowAction,
-      env: auth.env,
-    });
+    const voice = await launchSelectedGame(
+      di,
+      [...profile.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])],
+      status,
+    );
+    if (voice === undefined) return;
     persist();
     const aimNote = opts.aimTrainer ? " — the aim trainer opens once you're signed in" : "";
+    const voiceNote =
+      voice.mode === "voice"
+        ? `, Convergence voice${voice.affinity_warning ? " (CPU affinity could not be applied)" : ""}`
+        : "";
     status.innerHTML = `<span class="ok">Launched: ${escape(profile.label)} (${escape(
       state.priority === "real_time" ? "real-time" : state.priority,
     )} priority${state.affinityHex ? `, affinity ${escape(state.affinityHex)}` : ""}${
       state.launchWindowed ? ", windowed" : ""
-    }${state.launchDx12 ? ", DirectX 12" : ""})${aimNote}</span>`;
+    }${state.launchDx12 ? ", DirectX 12" : ""}${voiceNote})${aimNote}</span>${voice.mode === "voice" && voice.friends_warning ? `<div class="warn">${escape(voice.friends_warning)}</div>` : ""}`;
   } catch (err) {
+    if (handleReloginError(err, null)) return;
     if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
     const msg = String(err);
     if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
@@ -2637,10 +2727,11 @@ function ut4AccountHtml(): string {
     return `<div class="ut4-account" style="margin-top:14px">
       <span class="ok">UT4: signed in as <strong>${escape(a.display_name ?? a.username ?? "player")}</strong></span>
       &nbsp;·&nbsp;<button id="ut4-logout" type="button" class="link-btn">log out</button>
+      <div id="ut4-auth-status" class="launch-status"></div>
     </div>`;
   }
   return `<div class="ut4-account" style="margin-top:14px">
-    <p class="src"><strong>Optional</strong> — sign in so the launcher logs you in directly (skips the in-game login window, avoids the account picker, and enables one-click PUG connect).
+    <p class="src"><strong>${state.convergenceVoice ? "Required for Convergence voice" : "Optional"}</strong> — sign in so the launcher logs you in directly (skips the in-game login window, avoids the account picker, enables one-click PUG connect, and uses the same account for the voice addon).
       Use the same username &amp; password as your account at
       <button id="ut4-site-link" type="button" class="link-btn">ut4.timiimit.com</button> — the same login the game itself uses.
       <strong>Just your username and password — you do not need any auth code from the website.</strong></p>
@@ -2708,6 +2799,16 @@ async function ut4Logout() {
     await invoke("ut4_logout");
   } catch (err) {
     console.error("ut4_logout failed:", err);
+    try {
+      state.ut4 = await invoke<Ut4Auth>("ut4_auth_status");
+      renderHome();
+      renderTopbarAuth();
+    } catch (statusError) {
+      console.error("ut4_auth_status failed:", statusError);
+    }
+    const status = document.getElementById("ut4-auth-status");
+    if (status) status.innerHTML = `<span class="warn">Sign out could not be completed: ${escape(String(err))}</span>`;
+    return;
   }
   state.ut4 = { logged_in: false, username: null, display_name: null, account_id: null };
   renderHome();
@@ -2772,8 +2873,10 @@ function handleReloginError(err: unknown, statusEl: HTMLElement | null): boolean
   if (!String(err).includes("RELOGIN_REQUIRED")) return false;
   state.ut4 = { logged_in: false, username: null, display_name: null, account_id: null };
   renderHome();
-  const msg = "Your UT4 session expired — sign in again on the Home tab, then try again.";
-  if (statusEl) {
+  const msg = "Your UT4 session expired — sign in again, then try again.";
+  if (state.convergenceVoice) {
+    openLauncherLoginForVoice(statusEl, `${msg} The refreshed launcher session will also sign in the Convergence voice addon.`);
+  } else if (statusEl) {
     statusEl.innerHTML = `<span class="warn">${escape(msg)}</span>`;
   } else {
     const s = document.getElementById("ut4-auth-status");
@@ -3078,6 +3181,8 @@ function applyPrefs(prefs: LauncherState) {
       : "minimize";
   state.launchWindowed = prefs.launch_windowed ?? false;
   state.launchDx12 = prefs.launch_dx12 ?? false;
+  state.convergenceVoice = prefs.convergence_voice_enabled ?? false;
+  state.convergenceFriends = state.convergenceVoice && (prefs.convergence_friends_enabled ?? false);
   state.profileLabel = prefs.launch_profile_label;
   state.linkedId = prefs.ut4stats_playerid;
   state.linkedName = prefs.ut4stats_playername;
@@ -3781,27 +3886,19 @@ async function connectToNow(server: string, password: string, status: HTMLElemen
   const connectUrl = password ? `${server}?Password=${password}` : server;
   // The actual launch: resolve auth args, attach -ncpconnect, spawn the game.
   const doLaunch = async () => {
-    let auth: Ut4AuthLaunch;
+    const args = [...profile.args, `-ncpconnect=${connectUrl}`];
+    if (status)
+      status.textContent = state.convergenceVoice
+        ? "Starting UT4 with Convergence voice…"
+        : "Connecting…";
     try {
-      auth = await ut4AuthArgs(di.install.root);
+      const voice = await launchSelectedGame(di, args, status);
+      if (voice === undefined) return;
+      if (status) {
+        status.innerHTML = `<span class="ok">Launched${voice.mode === "voice" ? " with Convergence voice" : ""} — connecting to ${escape(server)}…</span>${voice.mode === "voice" && voice.friends_warning ? `<div class="warn">${escape(voice.friends_warning)}</div>` : ""}`;
+      }
     } catch (err) {
       if (handleReloginError(err, status)) return;
-      if (status) status.innerHTML = `<span class="warn">UT4 login failed: ${escape(String(err))}</span>`;
-      return;
-    }
-    const args = [...profile.args, ...auth.args, `-ncpconnect=${connectUrl}`];
-    if (status) status.textContent = "Connecting…";
-    try {
-      await invoke("launch_game", {
-        executable: di.install.executable,
-        args,
-        priority: state.priority,
-        affinityMaskHex: state.affinityHex || null,
-        windowAction: state.launchWindowAction,
-        env: auth.env,
-      });
-      if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>`;
-    } catch (err) {
       if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
       if (status) status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
       console.error("connect launch failed:", err);
@@ -5648,6 +5745,7 @@ async function renderAddons(): Promise<void> {
   }
   panel.innerHTML = `
     ${addons}
+    <div id="convergence-section"></div>
     <div id="anticheat-section"></div>
     <div id="editor-install-section"></div>`;
   if (root) {
@@ -5661,6 +5759,7 @@ async function renderAddons(): Promise<void> {
       .getElementById("get-openal-manual")
       ?.addEventListener("click", () => openExternal("https://github.com/main-exe/UT4-OpenAL/"));
     if (!hasOpenal && platformOs === "windows") void upgradeOpenalSection(root);
+    if (platformOs === "windows") void upgradeConvergenceSection(root);
     // Dormant until a signed manifest carries the anticheat block (Phase 3).
     // Offered on every platform: a Linux install is the Win64 game in a
     // Wine/Proton prefix, so the Win64 UT4AC module installs and loads there
@@ -5669,6 +5768,276 @@ async function renderAddons(): Promise<void> {
     void upgradeAnticheatSection(root);
   }
   void renderEditorInstall();
+}
+
+interface ConvergenceFriend {
+  account_id: string;
+  display_name: string;
+  status: "ACCEPTED" | "PENDING";
+  direction: "INBOUND" | "OUTBOUND";
+  presence: { status: "unknown" | "unavailable" | "not_applicable" } | {
+    status: "in_match";
+    game: { address: string; port: number; open_public_players: number; open_private_players: number; allow_join_in_progress: boolean };
+  };
+}
+
+interface ConvergenceFriendsResult {
+  friends: ConvergenceFriend[];
+  presence_error: string | null;
+}
+
+let convergenceFriendsTimer: ReturnType<typeof setTimeout> | undefined;
+let convergenceFriendsGeneration = 0;
+
+function renderConvergenceFriends(): void {
+  clearTimeout(convergenceFriendsTimer);
+  const generation = ++convergenceFriendsGeneration;
+  const panel = document.getElementById("convergence-friends-panel");
+  if (!panel) return;
+  if (!state.convergenceVoice || !state.convergenceFriends) {
+    panel.innerHTML = "";
+    return;
+  }
+  panel.innerHTML = `<div class="game-install-actions"><button id="convergence-friends-refresh" type="button">Refresh friends</button></div><div id="convergence-friends-list" aria-live="polite"></div><div id="convergence-friends-join-status" aria-live="polite"></div>`;
+  const list = panel.querySelector<HTMLElement>("#convergence-friends-list")!;
+  const refresh = panel.querySelector<HTMLButtonElement>("#convergence-friends-refresh")!;
+  const joinStatus = panel.querySelector<HTMLElement>("#convergence-friends-join-status")!;
+  const load = async () => {
+    if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
+    refresh.disabled = true;
+    list.textContent = "Loading friends…";
+    try {
+      const result = await invoke<ConvergenceFriendsResult>("ut4_friends_list");
+      if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
+      const rows = result.friends.map((friend) => {
+        const relationship = friend.status === "ACCEPTED" ? "Friend" : friend.direction === "INBOUND" ? "Incoming request" : "Outgoing request";
+        const presence = friend.presence.status === "in_match" ? "In match" : friend.presence.status === "not_applicable" ? "—" : friend.presence.status === "unavailable" ? "Presence unavailable" : "Presence unknown";
+        const joinable = friend.status === "ACCEPTED" && friend.presence.status === "in_match" && friend.presence.game.allow_join_in_progress && (friend.presence.game.open_public_players > 0 || friend.presence.game.open_private_players > 0);
+        const join = joinable ? ` <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join friend's match</button>` : "";
+        return `<div><strong>${escape(friend.display_name)}</strong> — ${relationship} — ${presence}${join}</div>`;
+      });
+      list.innerHTML = `${rows.length ? rows.join("") : '<div class="src">No friends found.</div>'}${result.presence_error ? `<div class="warn">Match presence unavailable: ${escape(result.presence_error)}</div>` : ""}`;
+      list.querySelectorAll<HTMLButtonElement>("[data-friend-join]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const friendId = button.dataset.friendJoin;
+          if (!friendId) {
+            joinStatus.innerHTML = `<span class="warn">Select a friend before joining a match.</span>`;
+            return;
+          }
+          button.disabled = true;
+          joinStatus.textContent = "Checking your friend's match…";
+          try {
+            const result = await invoke<{ message: string }>("ut4_join_friend_direct", { friendId });
+            if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
+            joinStatus.textContent = result.message;
+          } catch (err) {
+            if (panel.isConnected && generation === convergenceFriendsGeneration)
+              joinStatus.innerHTML = `<span class="warn">Could not join friend's match: ${escape(String(err))}</span>`;
+          } finally {
+            button.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      if (panel.isConnected && generation === convergenceFriendsGeneration)
+        list.innerHTML = `<span class="warn">Could not load Convergence Friends List: ${escape(String(err))}. Sign in to the launcher and try Refresh.</span>`;
+    } finally {
+      if (panel.isConnected && generation === convergenceFriendsGeneration) {
+        refresh.disabled = false;
+        convergenceFriendsTimer = setTimeout(() => void load(), 30000);
+      }
+    }
+  };
+  refresh.addEventListener("click", () => {
+    clearTimeout(convergenceFriendsTimer);
+    void load();
+  });
+  void load();
+}
+
+async function upgradeConvergenceSection(root: string): Promise<void> {
+  const section = document.getElementById("convergence-section");
+  if (!section) return;
+  let status: ConvergenceStatus;
+  try {
+    status = await invoke<ConvergenceStatus>("convergence_status", { root });
+  } catch (err) {
+    await renderConvergenceRecovery(section, root, `Status unavailable: ${String(err)}`);
+    return;
+  }
+  if (!status.offered) {
+    await renderConvergenceRecovery(section, root, null);
+    return;
+  }
+  const version = status.version ? ` ${escape(status.version)}` : "";
+  if (!status.installed) {
+    section.innerHTML = `
+      <div class="game-install">
+        <div><strong>Convergence: voice and game enhancements${version}</strong> — optional community voice chat and an in-game speaking overlay with player names and team colors.</div>
+        <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
+        <div class="game-install-actions"><button id="convergence-install" type="button">Download &amp; install</button></div>
+        <div id="convergence-status" class="launch-status"></div>
+      </div>`;
+    document
+      .getElementById("convergence-install")
+      ?.addEventListener("click", () => void doConvergenceInstall(root));
+    return;
+  }
+  section.innerHTML = `
+    <div class="game-install">
+      <div><strong>Convergence: voice and game enhancements${version}</strong> ${status.preview ? '<span class="warn">Local preview only — not a signed install; Play requires a signed offer and installation evidence.</span>' : '<span class="ok">✓ signed install verified</span>'}</div>
+      <div class="src">Community voice chat and an in-game speaking overlay with player names and team colors are installed together.</div>
+      <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
+        state.convergenceVoice ? " checked" : ""
+      } /> Use Convergence voice when this launcher starts UT4</label>
+      <div class="src">Sign in to this launcher to use the same UT4 session for Convergence voice—no second login or standalone client updater. Per-user and opt-in; elevated game launches do not use voice.</div>
+      <label class="discord-rpc-toggle"><input id="convergence-friends-enabled" type="checkbox"${state.convergenceFriends ? " checked" : ""}${state.convergenceVoice ? "" : " disabled"} /> Convergence Friends List</label>
+      <div class="src">A temporary friends list until master server updates are available again. The separate window opens when you launch with voice; use Alt+Tab to reach it. The launcher stays open while the window uses its sign-in, even if your launch setting is Close. Voice-only presence is not yet available here.</div>
+      <div class="game-install-actions"><button id="convergence-friends-open" type="button"${state.convergenceFriends ? "" : " disabled"}>Open Convergence Friends List</button></div>
+      <div id="convergence-friends-panel"></div>
+      <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
+      <div id="convergence-status" class="launch-status"></div>
+    </div>`;
+  document
+    .getElementById("convergence-uninstall")
+    ?.addEventListener("click", () => void doConvergenceUninstall(root));
+  const toggle = document.getElementById("convergence-voice-enabled") as HTMLInputElement | null;
+  const friends = document.getElementById("convergence-friends-enabled") as HTMLInputElement | null;
+  const friendsOpen = document.getElementById("convergence-friends-open") as HTMLButtonElement | null;
+  friendsOpen?.addEventListener("click", async () => {
+    const status = document.getElementById("convergence-status");
+    friendsOpen.disabled = true;
+    try {
+      await invoke("open_convergence_friends_window");
+      if (status) status.textContent = "Convergence Friends List opened.";
+    } catch (err) {
+      if (status) status.innerHTML = `<span class="warn">Could not open Convergence Friends List: ${escape(String(err))}</span>`;
+    } finally {
+      friendsOpen.disabled = !state.convergenceFriends;
+    }
+  });
+  toggle?.addEventListener("change", async () => {
+    const enabled = toggle.checked;
+    const message = document.getElementById("convergence-status");
+    toggle.disabled = true;
+    if (friends) friends.disabled = true;
+    try {
+      await invoke("set_convergence_voice_enabled", { enabled });
+      state.convergenceVoice = enabled;
+      if (!enabled) state.convergenceFriends = false;
+      if (friends) friends.checked = state.convergenceFriends;
+      if (friendsOpen) friendsOpen.disabled = !state.convergenceFriends;
+      renderConvergenceFriends();
+      if (message)
+        message.innerHTML = enabled
+          ? `<span class="ok">Convergence voice enabled for future launches.</span>`
+          : `<span class="src">Convergence voice and friends disabled; launches use the normal path.</span>`;
+      if (!enabled) {
+        try {
+          await invoke("close_convergence_friends_window");
+        } catch (err) {
+          if (message) message.innerHTML = `<span class="warn">Voice and friends were disabled, but the friends window could not be closed: ${escape(String(err))}</span>`;
+        }
+      }
+    } catch (err) {
+      toggle.checked = state.convergenceVoice;
+      if (message) message.innerHTML = `<span class="warn">Could not save preference: ${escape(String(err))}</span>`;
+    } finally {
+      toggle.disabled = false;
+      if (friends) friends.disabled = !state.convergenceVoice;
+    }
+  });
+  friends?.addEventListener("change", async () => {
+    const enabled = friends.checked;
+    const message = document.getElementById("convergence-status");
+    friends.disabled = true;
+    if (toggle) toggle.disabled = true;
+    try {
+      await invoke("set_convergence_friends_enabled", { enabled });
+      state.convergenceFriends = enabled;
+      if (friendsOpen) friendsOpen.disabled = !enabled;
+      renderConvergenceFriends();
+      if (message) message.textContent = enabled ? "Convergence Friends List enabled." : "Convergence Friends List disabled.";
+      if (!enabled) {
+        try {
+          await invoke("close_convergence_friends_window");
+        } catch (err) {
+          if (message) message.innerHTML = `<span class="warn">Friends were disabled, but the friends window could not be closed: ${escape(String(err))}</span>`;
+        }
+      }
+    } catch (err) {
+      friends.checked = state.convergenceFriends;
+      if (message) message.innerHTML = `<span class="warn">Could not save preference: ${escape(String(err))}</span>`;
+    } finally {
+      friends.disabled = !state.convergenceVoice;
+      if (toggle) toggle.disabled = false;
+    }
+  });
+  renderConvergenceFriends();
+}
+
+async function renderConvergenceRecovery(section: HTMLElement, root: string, reason: string | null): Promise<void> {
+  try {
+    const restorable = await invoke<boolean>("convergence_restorable", { root });
+    section.innerHTML = `<div class="game-install"><strong>Convergence: voice and game enhancements</strong><div class="src">Community voice chat and an in-game speaking overlay with player names and team colors.</div>${reason ? `<div class="warn">${escape(reason)}</div>` : '<div class="warn">No signed Convergence package is currently available.</div>'}${restorable ? '<div class="src">The current offer is unavailable, but the verified installation can be restored.</div><div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div><div id="convergence-status" class="launch-status"></div>' : ""}</div>`;
+    document.getElementById("convergence-uninstall")?.addEventListener("click", () => void doConvergenceUninstall(root));
+  } catch (err) {
+    section.innerHTML = `<div class="game-install"><strong>Convergence: voice and game enhancements</strong><div class="warn">${reason ? `${escape(reason)}<br>` : ""}Recovery status unavailable: ${escape(String(err))}. Preserve the existing backup for inspection.</div></div>`;
+  }
+}
+
+async function doConvergenceInstall(root: string): Promise<void> {
+  const ok = await confirm(
+    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. UT4 must be closed during install.",
+    { title: "Install Convergence", kind: "warning", okLabel: "Download & install", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const status = document.getElementById("convergence-status");
+  if (status) status.innerHTML = `<span class="src">Downloading, verifying, and installing Convergence…</span>`;
+  try {
+    await invoke("convergence_install", { root, consent: true });
+    await upgradeConvergenceSection(root);
+    const s2 = document.getElementById("convergence-status");
+    if (s2) s2.innerHTML = `<span class="ok">Convergence downloaded and installed.</span>`;
+  } catch (err) {
+    if (status) status.innerHTML = `<span class="warn">${escape(String(err))}</span>`;
+    console.error("convergence_install failed:", err);
+  }
+}
+
+async function doConvergenceUninstall(root: string): Promise<void> {
+  const ok = await confirm(
+    "Uninstall Convergence? The previous Vivox SDK and any previous version DLL are restored, and Convergence voice launches turn off automatically. UT4 must be closed during restore.",
+    { title: "Uninstall Convergence", kind: "warning", okLabel: "Uninstall", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const status = document.getElementById("convergence-status");
+  if (status) status.innerHTML = `<span class="src">Restoring previous DLLs…</span>`;
+  try {
+    await invoke("convergence_restore", { root });
+    if (state.convergenceVoice) {
+      try {
+        await invoke("set_convergence_voice_enabled", { enabled: false });
+        state.convergenceVoice = false;
+        state.convergenceFriends = false;
+      } catch (err) {
+        if (status) status.innerHTML = `<span class="warn">Previous DLLs were restored, but the voice preference could not be saved: ${escape(String(err))}. Disable Convergence voice before launching.</span>`;
+        console.error("set_convergence_voice_enabled failed after restore:", err);
+        return;
+      }
+    }
+    await upgradeConvergenceSection(root);
+    const s2 = document.getElementById("convergence-status");
+    if (s2) {
+      s2.innerHTML = `<span class="ok">Convergence removed; previous DLLs restored.</span>`;
+    } else {
+      const section = document.getElementById("convergence-section");
+      if (section) section.insertAdjacentHTML("beforeend", `<div class="ok">Convergence removed; previous DLLs restored.</div>`);
+    }
+  } catch (err) {
+    if (status) status.innerHTML = `<span class="warn">${escape(String(err))}</span>`;
+    console.error("convergence_restore failed:", err);
+  }
 }
 
 // Swap the manual OpenAL fallback for the one-click installer once the signed

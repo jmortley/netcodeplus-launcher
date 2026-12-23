@@ -115,6 +115,7 @@ fn sample_manifest(now: DateTime<Utc>) -> Manifest {
         game_installer: None,
         editor_installer: None,
         openal: None,
+        convergence: None,
         launcher_linux: None,
         editor_plugins: HashMap::new(),
         anticheat: HashMap::new(),
