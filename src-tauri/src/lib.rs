@@ -13,6 +13,7 @@ mod elevated;
 mod gaming_mode;
 mod installer;
 mod presence;
+mod servers;
 mod trust_root;
 mod updates;
 #[cfg(feature = "ut99")]
@@ -339,6 +340,7 @@ pub fn run() {
             commands::ut4stats_trends,
             commands::launcher_news,
             commands::list_servers,
+            servers::list_servers_with_recent,
             commands::hub_pak_versions,
             commands::open_external,
             commands::reveal_in_folder,

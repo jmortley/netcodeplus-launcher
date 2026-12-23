@@ -23,6 +23,13 @@ you can verify every claim here against the code.
   of `state.json` and out of any OneDrive-synced folder. Your **password is
   never stored** — it is used once to sign in and then discarded; each launch
   mints a short-lived, single-use exchange code for the game.
+- **`servers-seen.json`** — a plain-text JSON file next to `state.json`. It
+  holds the hubs this launcher has seen in the master server's list in the last
+  7 days: each hub's address and port, its name, the trust level the master
+  server gave it, and when it was last listed. The Servers tab uses it to offer
+  hubs that are missing from the list, for example when the list cannot be
+  loaded. It holds **no players**, no player counts and no passwords. It is
+  **local only**, and deleting it is safe.
 - **`ut99-state.json`** (only in builds with the UT99 tab) — a plain-text JSON
   file next to `state.json`. It holds what the UT99 tab remembers: the UT99
   install folder, the testing and 32-bit choices, the installed build, the

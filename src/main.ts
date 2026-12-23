@@ -1774,7 +1774,8 @@ async function renderDashServers(): Promise<void> {
   if (!serverCache.length && !serversFetching) {
     serversFetching = true;
     try {
-      serverCache = JSON.parse(await invoke<string>("list_servers")) as GameServerEntry[];
+      await fetchServerListing();
+      if (serverListError) console.error("list_servers (dash) failed:", serverListError);
     } catch (err) {
       console.error("list_servers (dash) failed:", err);
     } finally {
@@ -4672,6 +4673,45 @@ function prettyMode(gamemode: string): string {
 let serverCache: GameServerEntry[] = [];
 let serversShowEmpty = false;
 let serversFetching = false;
+
+// A hub seen in an earlier list that the current list doesn't have. `entry` is
+// the hub's list entry cut down by the backend: no players and no counts.
+interface RecentHub {
+  key: string; // "address:port", the same id a live hub row uses
+  last_seen: number; // unix seconds
+  entry: GameServerEntry;
+}
+// One refresh of the list: the live list (null when there is none, with `error`
+// saying why) plus the hubs seen before that it lacks.
+interface ServerListing {
+  live: string | null;
+  error: string | null;
+  recent: RecentHub[];
+  record_error: string | null;
+}
+let recentHubs: RecentHub[] = [];
+// Why there is no live list right now (null while the list loaded fine).
+let serverListError: string | null = null;
+
+// Fetch the list for both the Servers tab and the Home card. A list that could
+// not be fetched is not an exception here: it leaves serverCache empty and sets
+// serverListError, so the tab can still offer the hubs seen earlier.
+async function fetchServerListing(): Promise<void> {
+  const listing = await invoke<ServerListing>("list_servers_with_recent");
+  if (listing.record_error) console.warn("servers-seen record not used:", listing.record_error);
+  recentHubs = listing.recent ?? [];
+  serverListError = listing.error;
+  serverCache = listing.live ? (JSON.parse(listing.live) as GameServerEntry[]) : [];
+}
+
+// "just now" / "12 min ago" / "3 h ago" / "2 days ago" for a unix-seconds time.
+function agoLabel(unixSeconds: number): string {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 48 * 3600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
 // Two-pane browser view state (local; survives re-render, reset only by refetch).
 let serversMode: "hubs" | "servers" = "hubs";
 let selectedHubId: string | null = null;
@@ -4847,7 +4887,9 @@ async function renderServers() {
   serversPanel.classList.remove("srv-host");
   serversPanel.innerHTML = `<p>Loading the server list…</p>`;
   try {
-    serverCache = JSON.parse(await invoke<string>("list_servers")) as GameServerEntry[];
+    // A list that couldn't be fetched comes back as serverListError, not a throw,
+    // so the browser below still renders: with Refresh, and any hubs seen earlier.
+    await fetchServerListing();
   } catch (err) {
     serversPanel.innerHTML = `<div class="warn">Couldn't load the server list: ${escape(String(err))}</div>`;
     serversFetching = false;
@@ -5138,10 +5180,30 @@ function renderServerList(): void {
     )
     .sort((a, b) => hubActivity(b) - hubActivity(a));
 
+  // Hubs seen in earlier lists that this one doesn't have (HUBS mode only). They
+  // carry no player counts, so "Show Empty" can't apply to them; search still does.
+  const visibleRecent =
+    serversMode === "hubs"
+      ? recentHubs.filter(
+          (r) =>
+            !q ||
+            String(r.entry.attributes?.UT_SERVERNAME_s || r.entry.serverName || "")
+              .toLowerCase()
+              .includes(q),
+        )
+      : [];
+
   // Resolve the selected hub (keep selection across re-renders if it persists).
+  // A live hub wins; otherwise the selection may be one of the hubs seen earlier.
   let selectedHub = visibleHubs.find((h) => hubId(h) === selectedHubId) ?? null;
-  if (!selectedHub && visibleHubs.length) selectedHub = visibleHubs[0];
-  selectedHubId = selectedHub ? hubId(selectedHub) : null;
+  let selectedRecent = selectedHub
+    ? null
+    : (visibleRecent.find((r) => r.key === selectedHubId) ?? null);
+  if (!selectedHub && !selectedRecent) {
+    if (visibleHubs.length) selectedHub = visibleHubs[0];
+    else if (visibleRecent.length) selectedRecent = visibleRecent[0];
+  }
+  selectedHubId = selectedHub ? hubId(selectedHub) : selectedRecent ? selectedRecent.key : null;
 
   // Detail-pane matches: selected hub's matches (HUBS mode) or all matches
   // (SERVERS mode), filtered by show-empty + search, busiest first.
@@ -5180,6 +5242,24 @@ function renderServerList(): void {
         <div class="srv-hub-stats">
           <span class="srv-stat" title="live matches">${SRV_ICON.pad}${live}</span>
           <span class="srv-stat" title="players">${SRV_ICON.person}${players}</span>
+        </div>
+      </div>`;
+  };
+
+  // A hub from an earlier list: the same row, but it says when the hub was last
+  // listed instead of counts nobody can know right now. Its trust badge is the
+  // one the master server gave it when it was last listed.
+  const recentRow = (r: RecentHub): string => {
+    const name = String(r.entry.attributes?.UT_SERVERNAME_s || r.entry.serverName || "Hub").trim();
+    const trust = r.entry.attributes?.UT_SERVERTRUSTLEVEL_i;
+    const badge =
+      trust === 0 || trust === 1
+        ? `<span class="srv-badge" title="${trust === 0 ? "Epic-trusted" : "Trusted"} hub when last listed">XP</span>`
+        : "";
+    return `<div class="srv-hub${r.key === selectedHubId ? " sel" : ""}" data-hub="${escape(r.key)}" style="opacity:.8">
+        <div class="srv-hub-name">${badge}${escape(name)}</div>
+        <div class="srv-hub-stats">
+          <span class="srv-stat" title="When this hub was last in the master server's list">${escape(agoLabel(r.last_seen))}</span>
         </div>
       </div>`;
   };
@@ -5226,16 +5306,39 @@ function renderServerList(): void {
       : `<div class="srv-list">${
           visibleHubs.length
             ? visibleHubs.map(hubRow).join("")
-            : `<p class="src" style="padding:10px 12px">No hubs ${serversShowEmpty ? "online" : "with players"} right now.</p>`
+            : serverListError
+              ? "" // there is no list to be empty; the note above the panes says why
+              : `<p class="src" style="padding:10px 12px">No hubs ${serversShowEmpty ? "online" : "with players"} right now.</p>`
+        }${
+          visibleRecent.length
+            ? `<p class="src" style="padding:12px 12px 4px">Not listed right now, seen earlier:</p>${visibleRecent
+                .map(recentRow)
+                .join("")}`
+            : ""
         }</div>`;
 
   const detailBody = `<div class="srv-list"><div class="srv-cards">${
     detailMatches.length
       ? detailMatches.map(card).join("")
-      : `<p class="src" style="padding:12px 14px">${
-          serversMode === "servers" ? "No matches" : selectedHub ? "No live matches in this hub" : "Select a hub"
-        } right now.</p>`
+      : selectedRecent
+        ? `<p class="src" style="padding:12px 14px">This hub isn't in the master server's list right now. It was last listed ${escape(
+            agoLabel(selectedRecent.last_seen),
+          )}. It may be offline, or the list may be incomplete. Join tries its last known address.</p>`
+        : `<p class="src" style="padding:12px 14px">${
+            serversMode === "servers" ? "No matches" : selectedHub ? "No live matches in this hub" : "Select a hub"
+          } right now.</p>`
   }</div></div>`;
+
+  // Said once above the panes when the list is missing or has lost its hubs, so
+  // nobody takes the hubs offered below for a live list.
+  const offeringRecent = recentHubs.length
+    ? " Showing hubs this launcher saw earlier; they may be offline."
+    : "";
+  const listNote = serverListError
+    ? `<div class="warn" style="padding:6px 12px">Couldn't load the server list (${escape(serverListError)}).${offeringRecent}</div>`
+    : !hubs.length && recentHubs.length
+      ? `<div class="warn" style="padding:6px 12px">The master server's list has no hubs right now.${offeringRecent}</div>`
+      : "";
 
   const signedOut = state.ut4?.logged_in ? "" : `<span class="warn">sign in on the Home tab to join</span>`;
 
@@ -5251,16 +5354,17 @@ function renderServerList(): void {
         <label class="srv-show-empty"><input id="srv-empty" type="checkbox" ${serversShowEmpty ? "checked" : ""}/> Show Empty</label>
         <button id="srv-refresh" class="srv-refresh" type="button" title="Refresh">${SRV_ICON.refresh}</button>
       </div>
+      ${listNote}
       <div class="srv-panes">
         <div class="srv-master">
           ${masterBody}
           <div class="srv-actions master">
-            <button id="srv-hub-join" type="button"${selectedHub && serversMode === "hubs" ? "" : " disabled"}>Join</button>
+            <button id="srv-hub-join" type="button"${(selectedHub || selectedRecent) && serversMode === "hubs" ? "" : " disabled"}>Join</button>
             <div id="srv-master-status" class="row-status"></div>
           </div>
         </div>
         <div class="srv-detail">
-          ${serversMode === "hubs" ? hubPakPanel(selectedHub) : ""}
+          ${serversMode === "hubs" ? hubPakPanel(selectedHub ?? selectedRecent?.entry ?? null) : ""}
           ${detailBody}
           <div class="srv-actions detail">
             <div id="srv-detail-status" class="row-status">${signedOut}</div>
@@ -5362,7 +5466,11 @@ function renderServerList(): void {
 
   // Hub Join (master action) — enters the selected hub's lobby.
   document.getElementById("srv-hub-join")?.addEventListener("click", () => {
-    const h = visibleHubs.find((x) => hubId(x) === selectedHubId);
+    // A live hub, or one seen earlier that the list lacks right now: its entry
+    // holds the last known address.
+    const h =
+      visibleHubs.find((x) => hubId(x) === selectedHubId) ??
+      visibleRecent.find((r) => r.key === selectedHubId)?.entry;
     if (!h) return;
     const server = hubId(h);
     const status = masterStatus();
