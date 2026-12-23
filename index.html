@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>UT4 Community Launcher</title>
+    <title>UT Community Launcher</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
   <body>
@@ -12,7 +12,7 @@
       <!-- Custom titlebar / top bar -->
       <div class="topbar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region>
-          <span class="brand-ut4">UT4</span>
+          <span class="brand-ut">UT</span>
           <span class="brand-stack">
             <span class="brand-badge">COMMUNITY</span>
             <span class="brand-name">LAUNCHER</span>
@@ -22,7 +22,7 @@
 
         <button id="topbar-play" class="topbar-play" type="button">
           <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
-          PLAY
+          PLAY UT4
         </button>
 
         <div class="topbar-fill" data-tauri-drag-region></div>
@@ -96,7 +96,7 @@
         <div class="content">
           <section id="view-home" class="view active">
             <div class="dash-head">
-              <h1 id="dash-greeting">UT4 Community Launcher</h1>
+              <h1 id="dash-greeting">UT Community Launcher</h1>
               <span class="sub" id="dash-sub">Everything at a glance</span>
             </div>
             <div id="launcher-update-panel"></div>
@@ -109,6 +109,7 @@
             <div id="home-live-pug"></div>
             <div id="home-queue-pug"></div>
             <div id="game-install-panel"></div>
+            <div id="dash-ut99" class="dash-card dash-ut99" hidden></div>
             <div class="dash-grid">
               <div id="dash-stats" class="dash-card"></div>
               <div id="dash-servers" class="dash-card"></div>
@@ -190,6 +191,19 @@
           </section>
 
           <section id="view-settings" class="view">
+            <div id="topbar-game-setting" hidden>
+              <h2>Top bar Play button</h2>
+              <div class="status">
+                <div class="controls">
+                  <label>Starts
+                    <select id="topbar-game">
+                      <option value="ut4">UT4</option>
+                      <option value="ut99">UT99</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
             <h2>Launch options</h2>
             <div id="advanced-launch" class="status">…</div>
             <button id="pick-dir" type="button">Pick install folder</button>
@@ -200,19 +214,20 @@
             <div id="joinwait-panel" class="status">…</div>
             <h2>About</h2>
             <div class="status about">
-              <h3>UT4 Community Launcher <span id="about-version" class="version"></span></h3>
+              <h3>UT Community Launcher <span id="about-version" class="version"></span></h3>
               <p>
-                A small, source-available launcher for Unreal Tournament 4 community play — sign in,
-                find a game and launch in one click, keep NetcodePlus up to date, and check your
-                stats. The update path is <strong>cryptographically verified end to end</strong>, so
+                A small, source-available launcher for the Unreal Tournament community. For UT4: sign
+                in, find a game and launch in one click, keep NetcodePlus up to date, and check your
+                stats.<span class="ut99-only" hidden> For UT99: install the game, keep it up to date
+                and play.</span> The update path is <strong>cryptographically verified end to end</strong>, so
                 getting set up never means trusting a random download.
               </p>
               <p class="src">
-                Built by <strong>phantaci</strong> for the UTPugs / UT4 community. Open source under
+                Built by <strong>phantaci</strong> for the UTPugs and UT community. Open source under
                 Apache 2.0. Not affiliated with Epic Games or the Unreal Tournament brand.
               </p>
 
-              <h3>What NetcodePlus adds</h3>
+              <h3>What NetcodePlus adds to UT4</h3>
               <ul class="about-features">
                 <li><strong>Improved netcode &amp; hit registration</strong> — tighter, more accurate online play.</li>
                 <li><strong>Wipeout</strong> — UT's version of the mode from Diabotical.</li>
@@ -221,6 +236,17 @@
                 <li><strong>ncHUD</strong> — a customizable NetcodePlus HUD.</li>
                 <li><strong>Higher FPS</strong> — supports frame rates up to 720 fps.</li>
               </ul>
+
+              <div class="ut99-only" hidden>
+                <h3>What you get with UT99</h3>
+                <ul class="about-features">
+                  <li><strong>Unreal Tournament (1999)</strong> — a fresh copy with OldUnreal's patch. A copy you already have stays untouched.</li>
+                  <li><strong>PG's setup</strong> — competitive settings, maps and server files, ready to join.</li>
+                  <li><strong>Your settings</strong> — import them from another UT99 folder, with automatic backups.</li>
+                  <li><strong>Verify &amp; Repair</strong> — finds missing or damaged game files and puts them back.</li>
+                  <li><strong>Aim trainer</strong> — offline practice.</li>
+                </ul>
+              </div>
 
               <h3>Source &amp; links</h3>
               <div class="about-links">
@@ -247,6 +273,12 @@
                 (aldehir) and
                 <button class="link-btn" type="button" data-extlink="https://github.com/main-exe/UT4-OpenAL">UT4-OpenAL</button>
                 (Main.exe).
+              </p>
+              <p class="src ut99-only" hidden>
+                UT99 tab by <strong>Banko</strong>, with settings, maps and files from
+                <strong>PassionateGaming (PG)</strong>. UT99 patch by
+                <button class="link-btn" type="button" data-extlink="https://github.com/OldUnreal/UnrealTournamentPatches">OldUnreal</button>.
+                Aim trainer by RT.
               </p>
             </div>
           </section>

@@ -21,9 +21,10 @@ workspace = true
 tauri-build = { version = "2", features = [] }
 
 [features]
-# The UT99 tab is built only with this feature, so a release can be cut without
-# it until it is ready. Off by default; forwards to the host and manifest
-# crates' UT99 support.
+# The UT99 tab is built only with this feature. `tauri.windows.conf.json` turns
+# it on for every Windows app build, releases included; plain cargo commands and
+# the Linux bundles leave it off. Forwards to the host and manifest crates' UT99
+# support.
 ut99 = ["ncp-host/ut99", "ncp-manifest/ut99", "dep:tracing"]
 
 [dependencies]

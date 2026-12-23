@@ -38,6 +38,7 @@ import {
 import { importHtml, initUt99Import, resetUt99Import } from "./ut99-import";
 import { initUt99Mouse, mouseHtml, refreshUt99Mouse, resetUt99Mouse } from "./ut99-sens";
 import { initUt99Scale } from "./ut99-scale";
+import { canPlay, ut99HomeCard, type Ut99HomeCard } from "./ut99-home";
 import { initUt99Verify, resetUt99Verify, verifyHtml } from "./ut99-verify";
 import { progressHtml, resetProgress, updateProgress, type Ut99Progress } from "./ut99-progress";
 import {
@@ -267,6 +268,16 @@ const ut99 = {
 
 let ut99Wired = false;
 
+interface Ut99Hooks {
+  openTab: () => void;
+  installedChanged: () => void;
+}
+
+let ut99Hooks: Ut99Hooks | null = null;
+
+// What `installedChanged` was last told.
+let toldInstalled = false;
+
 // How often the tab looks whether the game runs, only while it is launching
 // or running: a process lookup, no network.
 const GAME_POLL_MS = 3000;
@@ -288,11 +299,13 @@ function cancelHtml(): string {
 }
 
 // Reveal the nav tab when this build has UT99, and listen for install
-// progress. Safe to call more than once.
-export async function initUt99(): Promise<void> {
+// progress. `openTab` shows the UT99 tab; `installedChanged` is called when
+// UT99 was installed or is gone. Safe to call more than once.
+export async function initUt99(hooks: Ut99Hooks): Promise<void> {
   const enabled = await invoke<boolean>("ut99_enabled").catch(() => false);
   if (!enabled || ut99Wired) return;
   ut99Wired = true;
+  ut99Hooks = hooks;
   initUt99Scale();
   initUt99Mouse();
   const view = document.getElementById("view-ut99");
@@ -341,7 +354,16 @@ export async function initUt99(): Promise<void> {
   initUt99Log();
   const nav = document.getElementById("nav-ut99");
   if (nav) nav.style.display = "";
+  // What About says of UT99.
+  for (const el of document.querySelectorAll<HTMLElement>(".ut99-only")) el.hidden = false;
   initUt99Help();
+  document.getElementById("dash-ut99")?.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-ut99-home]");
+    if (!btn || btn.disabled) return;
+    if (btn.dataset.ut99Home === "play") void playUt99();
+    else hooks.openTab();
+  });
+  void readForHome();
   // The bar and label are re-created on every render, so the listener stays
   // attached and only touches them when they exist.
   await listen<Ut99Progress>("ut99-progress", (e) => {
@@ -453,6 +475,79 @@ export async function initUt99(): Promise<void> {
   });
 }
 
+// The install status for the Home card, once at the start. Local only: PG is
+// not contacted until the tab is opened. An answer the tab got first stays.
+async function readForHome(): Promise<void> {
+  try {
+    const reading = readStatus();
+    statusRead = reading;
+    const s = await reading;
+    if (!s) return;
+    keepRecovered(s);
+    if (s.game_running) followGame();
+  } catch (err) {
+    ut99.statusError = String(err);
+  }
+  drawUt99();
+}
+
+// Whether the launcher has UT99 installed, as far as it knows now.
+export function ut99Installed(): boolean {
+  return !!ut99.status?.installed;
+}
+
+// Play from outside the tab: shows the tab, where a failed start is
+// explained, and starts the game if it can start now.
+export async function playUt99(): Promise<void> {
+  const play = canPlay(homeCard());
+  // Opening the tab reads PG's manifest: not again when it is already open.
+  if (!document.getElementById("view-ut99")?.classList.contains("active")) ut99Hooks?.openTab();
+  if (!play) return;
+  // The backend does one thing at a time: a start during the status read
+  // that opening the tab began would be refused as busy. What that read
+  // found decides; a failed one is told in the tab.
+  await statusRead.catch(() => {});
+  if (canPlay(homeCard())) void launchUt99();
+}
+
+function homeCard(): Ut99HomeCard | null {
+  const s = ut99.status;
+  return ut99HomeCard({
+    known: !!s,
+    failed: ut99.statusError !== null,
+    refused: !!s?.refused,
+    tag: s?.installed?.tag ?? null,
+    working: ut99.installing || ut99.installingRuntime || !!s?.busy,
+    launching: ut99.launching,
+    running: !!s?.game_running && !ut99.look.unknown,
+    unsure: ut99.look.unknown,
+    blocked: !!s && (s.vc_runtime_missing || s.runtime_files_missing),
+    update: !!s?.installed && updateHtml(s).available,
+  });
+}
+
+// The Home card, drawn with the tab from the same state.
+function drawUt99Home(): void {
+  if (ut99Installed() !== toldInstalled) {
+    toldInstalled = ut99Installed();
+    ut99Hooks?.installedChanged();
+  }
+  const el = document.getElementById("dash-ut99");
+  if (!el) return;
+  const card = homeCard();
+  el.hidden = card === null;
+  if (!card) return;
+  const buttons = card.buttons.map((b) =>
+    `<button type="button" class="btn${b.primary ? "" : " ut99-secondary"}" data-ut99-home="${b.action}"${
+      b.disabled ? " disabled" : ""}>${escape(b.label)}</button>`).join("");
+  el.innerHTML = `
+    <h3><span class="grow">Unreal Tournament <span>1999</span></span><button class="card-link" data-nav-to="ut99" type="button">Open →</button></h3>
+    <div class="dash-ut99-row">
+      <div class="dash-ut99-text"><strong>${escape(card.title)}</strong><span>${escape(card.line)}</span></div>
+      ${buttons}
+    </div>`;
+}
+
 // Called whenever the UT99 tab is opened: re-read the install state (no
 // network), then the manifest. Results stay until the next action.
 export async function renderUt99(): Promise<void> {
@@ -464,6 +559,9 @@ export async function renderUt99(): Promise<void> {
 // order: an answer older than the newest read or the status kept since is
 // dropped (readStatus).
 let statusSeq = 0;
+
+// The tab's or Home's last status read, answered or not (playUt99).
+let statusRead: Promise<unknown> = Promise.resolve();
 
 // Keep a status; a recovery it reports is a result of its own.
 function keepRecovered(s: Ut99Status): void {
@@ -589,7 +687,9 @@ async function refreshUt99(): Promise<void> {
   // while (it finishes an interrupted switch).
   drawUt99();
   try {
-    const s = await readStatus();
+    const reading = readStatus();
+    statusRead = reading;
+    const s = await reading;
     if (mine !== ut99Refresh) return;
     if (s) {
       keepRecovered(s);
@@ -797,6 +897,7 @@ async function discardUt99Previous(): Promise<void> {
 }
 
 function drawUt99(): void {
+  drawUt99Home();
   const panel = document.getElementById("ut99-panel");
   if (!panel) return;
   const s = ut99.status;

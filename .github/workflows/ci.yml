@@ -236,5 +236,11 @@ jobs:
       - run: cargo test --workspace --all-features --no-fail-fast
       - run: npm ci
       - run: npm run test:wire
-      - name: Build the app with the ut99 feature (no installer)
-        run: npm run tauri build -- --features ut99 --no-bundle
+      # The release command: src-tauri/tauri.windows.conf.json turns ut99 on.
+      # PG's host name is only in the executable when the tab is.
+      - name: Build the app as released (no installer) and check it has the tab
+        shell: bash
+        run: |
+          npm run tauri build -- --no-bundle
+          grep -q -a -F 'launcher.ut.banko.gg' target/release/netcodeplus-launcher.exe \
+            || { echo "::error::the Windows build has no UT99 tab"; exit 1; }
