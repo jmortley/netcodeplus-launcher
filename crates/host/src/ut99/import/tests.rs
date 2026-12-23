@@ -781,7 +781,9 @@ fn nothing_on_the_never_list_is_offered() {
         assert!(!keys.contains(&never), "{never} offered");
     }
     let kept = plan.preview.kept.join("\n");
-    assert!(kept.contains("LODBias"), "{kept}");
+    // Direct3D 11's value was never drawn with: the old game played with
+    // OpenGL, which has none, so nothing about it is said.
+    assert!(!kept.contains("LODBias"), "{kept}");
     assert!(kept.contains("Brightness, renderer"), "{kept}");
     assert!(kept.contains("SpeechVolume"), "{kept}");
     assert!(kept.contains("bUnlitSkins"), "{kept}");
@@ -2191,8 +2193,12 @@ fn the_picture_rows_come_with_the_rest_and_undo_puts_every_byte_back() {
                 [look::TONE, look::LIGHT, look::AA, look::FILTER, look::BLOOM]
             );
             assert!(picture.rows.iter().all(|r| r.ticked && r.unit));
-            assert_eq!(picture.notes.len(), 1);
-            assert!(picture.notes[0].contains("Direct3D 11"));
+            // A known build: the one line it always had, nothing about the
+            // build or skipped settings.
+            assert_eq!(
+                picture.notes,
+                ["These come from the Direct3D 11 settings in the folder you picked and are set for every renderer here. The renderer you play with stays the same."]
+            );
             // Only the look's own keys, none of the old file's others.
             for e in picture.rows.iter().flat_map(|r| &r.entries) {
                 assert!(!look::write::never(&e.section, &e.key), "{}", e.key);
@@ -2344,24 +2350,105 @@ fn a_build_that_can_t_be_told_skips_only_the_look() {
     );
 }
 
+/// The line of the Picture group for a build the table doesn't know.
+fn assumed_line(renderer: &str) -> String {
+    format!(
+        "The launcher doesn't know this version of {renderer}, so it read these settings the way your game here does. Check the picture in the game after importing."
+    )
+}
+
 #[test]
-fn an_unknown_renderer_file_says_so_and_the_rest_imports() {
+fn an_unknown_build_of_an_offered_renderer_is_read_as_the_build_here_and_says_so() {
     let fx = fixture();
     old_look(&fx);
-    // No table entry matches.
-    with_builds(Vec::new(), || {
-        let plan = plan_of(&fx);
-        assert!(!plan
-            .preview
+    let picture_of = |plan: &Plan| {
+        plan.preview
             .groups
             .iter()
-            .any(|g| g.group == Group::Picture));
-        assert!(plan
+            .find(|g| g.group == Group::Picture)
+            .cloned()
+            .expect("a Picture group")
+    };
+    // The same file read as a known build of the latest audited formulas.
+    let known = known_d3d11(|| picture_of(&plan_of(&fx)));
+    // No table entry matches the old file, nor this install's (it has
+    // none): the latest audited formulas.
+    with_builds(Vec::new(), || {
+        let old = read_folder(&fx.old, &fx.root).unwrap();
+        let found = look::prepare_known(&old, &fx.game()).found.unwrap();
+        assert_eq!(found.matched, look::Matched::Assumed);
+        assert_eq!(
+            found.profile,
+            look::model::Profile::latest_audited(look::model::Renderer::D3d11)
+        );
+        let plan = plan_of(&fx);
+        let picture = picture_of(&plan);
+        // The same rows as for the known build.
+        assert_eq!(picture.rows, known.rows);
+        let ids: Vec<&str> = picture.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [look::TONE, look::LIGHT, look::AA, look::FILTER, look::BLOOM]
+        );
+        // The known build's line, then the build line, then the settings
+        // this install's settings don't have, named. A key this install's
+        // settings have but the look doesn't read (UseVSync) is dropped
+        // without a line.
+        assert_eq!(picture.notes[..1], known.notes[..]);
+        assert_eq!(picture.notes[1], assumed_line("Direct3D 11"));
+        assert_eq!(
+            picture.notes[2],
+            "1 setting in the folder you picked was skipped because it doesn't matter for the renderers here: HighDetailActors."
+        );
+        assert_eq!(picture.notes.len(), 3);
+        assert!(!plan
             .preview
             .kept
-            .contains(&"We can't bring the picture settings over from this install: its renderer isn't one we know.".to_string()));
-        import(&fx, &plan, &[]).unwrap();
+            .iter()
+            .any(|k| k.contains("isn't one we know")));
+
+        let before = system_bytes(&fx);
+        let applied = import(&fx, &plan, &[]).unwrap();
+        assert_eq!(
+            ut_value(&fx, "VulkanDrv.VulkanRenderDevice", "BloomAmount").as_deref(),
+            Some("90")
+        );
+        restore(&fx.root, applied.backup.as_deref().unwrap(), None, &|| true).unwrap();
+        let after: Vec<_> = system_bytes(&fx)
+            .into_iter()
+            .filter(|(n, _)| !n.contains(".backup-"))
+            .collect();
+        assert_eq!(after, before);
     });
+}
+
+#[test]
+fn an_unknown_build_is_read_with_the_formulas_of_the_build_installed_here() {
+    let fx = fixture();
+    old_look(&fx);
+    // This install's Direct3D 11 is a known build of other formulas.
+    fx.write("D3D11Drv.dll", OTHER_D3D11);
+    let here = d3d11_build(
+        OTHER_D3D11,
+        OTHER_D3D11_MD5,
+        look::model::Profile::Rc7NoClampProof,
+    );
+    let (found, token) = with_builds(vec![here], || {
+        let old = read_folder(&fx.old, &fx.root).unwrap();
+        let p = look::prepare_known(&old, &fx.game());
+        (p.found.unwrap(), p.token)
+    });
+    assert_eq!(found.matched, look::Matched::Assumed);
+    assert_eq!(found.profile, look::model::Profile::Rc7NoClampProof);
+    // Known and assumed with the same formulas are bound to different
+    // digests: a list made one way can't be imported the other way.
+    let token_of =
+        || look::prepare_known(&read_folder(&fx.old, &fx.root).unwrap(), &fx.game()).token;
+    fs::remove_file(fx.system().join("D3D11Drv.dll")).unwrap();
+    let assumed = with_builds(Vec::new(), token_of);
+    let known = known_d3d11(token_of);
+    assert_ne!(assumed, known);
+    assert_ne!(token, assumed);
 }
 
 #[cfg(unix)]
@@ -2619,7 +2706,7 @@ fn the_same_renderer_and_one_the_launcher_does_not_offer_get_no_renderer_row() {
 }
 
 #[test]
-fn an_offered_renderer_of_a_build_not_known_is_still_offered_without_the_look() {
+fn an_offered_renderer_of_a_build_not_known_is_offered_with_the_look_read_as_here() {
     let fx = fixture();
     d3d9_export(&fx, OTHER_D3D11);
     with_builds(vec![d3d9_build()], || {
@@ -2631,10 +2718,11 @@ fn an_offered_renderer_of_a_build_not_known_is_still_offered_without_the_look() 
             .find(|g| g.group == Group::Picture)
             .expect("a Picture group");
         let ids: Vec<&str> = picture.rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, [look::RENDERER]);
-        assert!(picture.notes.is_empty());
+        assert_eq!(ids[0], look::RENDERER);
+        assert!(ids.len() > 1, "{ids:?}");
+        assert!(picture.notes.contains(&assumed_line("Direct3D 9")));
         let unknown = look::Skip::Unknown.sentence(super::read::Source::Export);
-        assert!(plan.preview.kept.iter().any(|k| k == unknown));
+        assert!(!plan.preview.kept.iter().any(|k| k == unknown));
         import(&fx, &plan, &[]).unwrap();
         for key in DEVICE_KEYS {
             assert_eq!(
@@ -2758,5 +2846,425 @@ fn the_renderer_switch_is_written_once_with_the_rest_or_not_at_all() {
             ut_value(&fx, "Engine.Engine", "GameRenderDevice").as_deref(),
             Some(D3D9)
         );
+    });
+}
+
+// ---- texture sharpness (LODBias) ---------------------------------------------------
+
+const D3D11_SECTION: &str = "D3D11Drv.D3D11RenderDevice";
+
+/// [`old_look`] with `LODBias` = `value` in the old Direct3D 11 section, or
+/// none.
+fn lod_look(fx: &Fx, value: Option<&str>) {
+    old_look(fx);
+    let line = value.map_or(String::new(), |v| format!("LODBias={v}\r\n"));
+    fx.write_old(
+        "UnrealTournament.ini",
+        OLD_LOOK.replace("LODBias=2\r\n", &line),
+    );
+}
+
+/// `f` with the old Direct3D 11 binary a known build.
+fn known_d3d11<T>(f: impl FnOnce() -> T) -> T {
+    with_builds(
+        vec![d3d11_build(
+            OLD_D3D11,
+            OLD_D3D11_MD5,
+            look::model::Profile::Rc7,
+        )],
+        f,
+    )
+}
+
+/// Set `key` = `value` in `section` of this install's `UnrealTournament.ini`.
+fn set_here(fx: &Fx, section: &str, key: &str, value: &str) {
+    let mut doc = IniDoc::parse(&fx.read("UnrealTournament.ini"));
+    doc.set(section, key, value).unwrap();
+    fx.write("UnrealTournament.ini", doc.to_bytes());
+}
+
+/// A setting of a row: its section, the value here, the old value and the
+/// value after import.
+type Shown = (String, Option<String>, Option<String>, String);
+
+/// The settings of the texture sharpness row.
+fn lod_entries(plan: &Plan) -> Option<Vec<Shown>> {
+    row(plan, look::lod::ID).map(|r| {
+        r.entries
+            .iter()
+            .map(|e| {
+                assert_eq!(e.key, "LODBias");
+                (
+                    e.section.clone(),
+                    e.now.clone(),
+                    e.old.clone(),
+                    e.yours.clone(),
+                )
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_negative_lod_bias_comes_over_for_every_renderer_that_reads_it_and_undo_restores() {
+    let fx = fixture();
+    lod_look(&fx, Some("-1.000000"));
+    known_d3d11(|| {
+        let plan = plan_of(&fx);
+        let lod = row(&plan, look::lod::ID).expect("a texture sharpness row");
+        assert_eq!(lod.group, Group::Picture);
+        assert_eq!(lod.label, "Texture sharpness");
+        assert!(lod.ticked && lod.unit);
+        assert!(lod.lines.is_empty(), "{:?}", lod.lines);
+        let minus = "-1.000000".to_string();
+        // ICBIND has no such setting; this install has the key in Direct3D
+        // 11 only.
+        assert_eq!(
+            lod_entries(&plan).unwrap(),
+            [
+                (
+                    D3D11_SECTION.into(),
+                    Some("0.000000".into()),
+                    Some(minus.clone()),
+                    minus.clone()
+                ),
+                (
+                    "VulkanDrv.VulkanRenderDevice".into(),
+                    None,
+                    None,
+                    minus.clone()
+                ),
+                (
+                    "OpenGLDrv.OpenGLRenderDevice".into(),
+                    None,
+                    None,
+                    minus.clone()
+                ),
+                (
+                    "XOpenGLDrv.XOpenGLRenderDevice".into(),
+                    None,
+                    None,
+                    minus.clone()
+                ),
+                ("D3D9Drv.D3D9RenderDevice".into(), None, None, minus.clone()),
+            ]
+        );
+        // One row for it, and no "Kept as it is" line about it.
+        let rows_with_it = plan
+            .preview
+            .rows()
+            .filter(|r| {
+                r.entries
+                    .iter()
+                    .any(|e| e.key.eq_ignore_ascii_case("LODBias"))
+            })
+            .count();
+        assert_eq!(rows_with_it, 1);
+        let kept = plan.preview.kept.join("\n");
+        assert!(!kept.contains("LODBias"), "{kept}");
+
+        let before = system_bytes(&fx);
+        let applied = import(&fx, &plan, &[]).unwrap();
+        for section in [
+            D3D11_SECTION,
+            "VulkanDrv.VulkanRenderDevice",
+            "OpenGLDrv.OpenGLRenderDevice",
+            "XOpenGLDrv.XOpenGLRenderDevice",
+            "D3D9Drv.D3D9RenderDevice",
+        ] {
+            assert_eq!(
+                ut_value(&fx, section, "LODBias").as_deref(),
+                Some("-1.000000")
+            );
+        }
+        assert_eq!(
+            ut_value(&fx, "ICBINDx11Drv.ICBINDx11RenderDevice", "LODBias"),
+            None
+        );
+        // The launcher's own rule leaves the value alone.
+        let files = crate::ut99::check::PlayerFiles::load(&fx.system()).unwrap();
+        assert!(crate::ut99::force::fixes(&files)
+            .iter()
+            .all(|f| f.rule.key != "LODBias"));
+        // A second list from the same folder has nothing left to bring.
+        assert!(row(&plan_of(&fx), look::lod::ID).is_none());
+
+        restore(&fx.root, applied.backup.as_deref().unwrap(), None, &|| true).unwrap();
+        let after: Vec<_> = system_bytes(&fx)
+            .into_iter()
+            .filter(|(n, _)| !n.contains(".backup-"))
+            .collect();
+        assert_eq!(after, before);
+    });
+}
+
+#[test]
+fn texture_sharpness_unticked_or_its_group_unticked_writes_nothing() {
+    let fx = fixture();
+    lod_look(&fx, Some("-1.000000"));
+    known_d3d11(|| {
+        let plan = plan_of(&fx);
+        assert!(row(&plan, look::lod::ID).is_some());
+        let others: Vec<&str> = plan
+            .preview
+            .rows()
+            .filter(|r| r.id != look::lod::ID)
+            .map(|r| r.id.as_str())
+            .collect();
+        import(&fx, &plan, &others).unwrap();
+        assert_eq!(
+            ut_value(&fx, D3D11_SECTION, "LODBias").as_deref(),
+            Some("0.000000")
+        );
+        assert_eq!(
+            ut_value(&fx, "VulkanDrv.VulkanRenderDevice", "LODBias"),
+            None
+        );
+    });
+    let fx = fixture();
+    lod_look(&fx, Some("-1.000000"));
+    known_d3d11(|| {
+        let plan = plan_of(&fx);
+        let not_picture: Vec<&str> = plan
+            .preview
+            .rows()
+            .filter(|r| r.group != Group::Picture)
+            .map(|r| r.id.as_str())
+            .collect();
+        import(&fx, &plan, &not_picture).unwrap();
+        assert_eq!(
+            ut_value(&fx, D3D11_SECTION, "LODBias").as_deref(),
+            Some("0.000000")
+        );
+    });
+}
+
+#[test]
+fn a_sharper_install_takes_the_old_picture_s_texture_sharpness_too() {
+    // This install draws sharper than the old one: what comes over is the
+    // old picture, 0 where the old game drew with 0 or with a value our
+    // servers don't allow.
+    for (old, line) in [
+        (
+            None,
+            "The folder you picked doesn't set it for Direct3D 11, so it is set to 0, as the game starts it.",
+        ),
+        (
+            Some("2"),
+            "The old value (2) is above 0. Our servers don't allow a blurred texture setting (LODBias above 0).",
+        ),
+        (
+            Some("sharp"),
+            "The old value (sharp) isn't a number, so it is set to 0.",
+        ),
+    ] {
+        let fx = fixture();
+        lod_look(&fx, old);
+        set_here(&fx, D3D11_SECTION, "LODBias", "-1.500000");
+        known_d3d11(|| {
+            let plan = plan_of(&fx);
+            assert_eq!(
+                lod_entries(&plan).expect("a texture sharpness row"),
+                [(
+                    D3D11_SECTION.into(),
+                    Some("-1.500000".into()),
+                    old.map(str::to_string),
+                    "0.000000".into()
+                )],
+                "{old:?}"
+            );
+            assert_eq!(row(&plan, look::lod::ID).unwrap().lines, [line]);
+            import(&fx, &plan, &[]).unwrap();
+            assert_eq!(
+                ut_value(&fx, D3D11_SECTION, "LODBias").as_deref(),
+                Some("0.000000"),
+                "{old:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn texture_sharpness_this_install_already_has_or_can_t_take_gets_no_row() {
+    let rule = "Our servers don't allow a blurred texture setting (LODBias above 0).";
+    for (old, kept) in [
+        // Above 0: this install already has PG's value; the rule says why.
+        (Some("2"), Some(rule.to_string())),
+        // None: the old game drew with 0, as this install does.
+        (None, None),
+        (Some("0"), None),
+        // Lower than Direct3D 11 takes.
+        (
+            Some("-20"),
+            Some(
+                "Texture sharpness stays as it is here: the old value (-20) is lower than the renderers take."
+                    .to_string(),
+            ),
+        ),
+    ] {
+        let fx = fixture();
+        lod_look(&fx, old);
+        known_d3d11(|| {
+            let plan = plan_of(&fx);
+            assert!(row(&plan, look::lod::ID).is_none(), "{old:?}");
+            let about: Vec<&String> = plan
+                .preview
+                .kept
+                .iter()
+                .filter(|k| k.contains("LODBias") || k.starts_with("Texture sharpness"))
+                .collect();
+            assert_eq!(about, kept.iter().collect::<Vec<_>>(), "{old:?}");
+        });
+    }
+    // The lowest value taken comes over.
+    let fx = fixture();
+    lod_look(&fx, Some("-16"));
+    known_d3d11(|| {
+        assert_eq!(lod_entries(&plan_of(&fx)).unwrap()[0].3, "-16.000000");
+    });
+}
+
+#[test]
+fn xopengl_s_whole_numbers_are_said_under_the_row() {
+    for (old, line) in [
+        (
+            "-0.5",
+            Some("XOpenGL takes whole numbers only, so it uses 0."),
+        ),
+        (
+            "-1.5",
+            Some("XOpenGL takes whole numbers only, so it uses -1."),
+        ),
+        ("-2", None),
+    ] {
+        let fx = fixture();
+        lod_look(&fx, Some(old));
+        known_d3d11(|| {
+            let plan = plan_of(&fx);
+            let lines = &row(&plan, look::lod::ID).unwrap().lines;
+            assert_eq!(lines.first().map(String::as_str), line, "{old}");
+        });
+    }
+}
+
+#[test]
+fn texture_sharpness_comes_without_the_look_but_not_from_a_renderer_not_offered() {
+    // The build can't be told (a known file and an unknown one beside the
+    // settings): the look stays, the plain number comes.
+    let fx = fixture();
+    lod_look(&fx, Some("-1.000000"));
+    fx.write_old("D3D11Drv.so", b"another file");
+    known_d3d11(|| {
+        let plan = plan_of(&fx);
+        let picture = plan
+            .preview
+            .groups
+            .iter()
+            .find(|g| g.group == Group::Picture)
+            .expect("a Picture group");
+        let ids: Vec<&str> = picture.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, [look::lod::ID]);
+        assert_eq!(
+            picture.notes,
+            ["These come from the Direct3D 11 settings in the folder you picked and are set for every renderer here. The renderer you play with stays the same."]
+        );
+        assert!(plan.preview.kept.contains(
+            &look::Skip::Ambiguous
+                .sentence(super::read::Source::Folder)
+                .to_string()
+        ));
+        import(&fx, &plan, &[]).unwrap();
+        assert_eq!(
+            ut_value(&fx, D3D11_SECTION, "LODBias").as_deref(),
+            Some("-1.000000")
+        );
+    });
+    // A renderer this launcher doesn't offer: nothing of it comes.
+    let fx = fixture();
+    fx.write_old(
+        "UnrealTournament.ini",
+        "[Engine.Engine]\r\nGameRenderDevice=D3DDrv.D3DRenderDevice\r\n\r\n\
+         [D3DDrv.D3DRenderDevice]\r\nLODBias=-1.000000\r\n",
+    );
+    fx.write_old("User.ini", old_user_469e());
+    let plan = plan_of(&fx);
+    assert!(row(&plan, look::lod::ID).is_none());
+    assert!(plan
+        .preview
+        .rows()
+        .flat_map(|r| &r.entries)
+        .all(|e| !e.key.eq_ignore_ascii_case("LODBias")));
+    assert!(plan.preview.kept.contains(
+        &look::Skip::OldRenderer
+            .sentence(super::read::Source::Folder)
+            .to_string()
+    ));
+}
+
+#[test]
+fn an_export_brings_texture_sharpness_after_the_renderer_switch_and_its_own_changes_nothing() {
+    // Played with Vulkan, no build named: the renderer row and the plain
+    // number, worked out against this install with the switch made.
+    let fx = fixture();
+    fx.write_old(
+        "UnrealTournament.ini",
+        "[Engine.Engine]\r\nGameRenderDevice=VulkanDrv.VulkanRenderDevice\r\n\r\n\
+         [VulkanDrv.VulkanRenderDevice]\r\nLODBias=-2.000000\r\n\r\n\
+         [D3D11Drv.D3D11RenderDevice]\r\nLODBias=0.000000\r\n",
+    );
+    fx.write_old("User.ini", old_user_469e());
+    as_export(&fx);
+    let plan = plan_of(&fx);
+    let ids: Vec<&str> = plan
+        .preview
+        .rows()
+        .filter(|r| r.group == Group::Picture)
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(ids, [look::RENDERER, look::lod::ID]);
+    let entries = lod_entries(&plan).unwrap();
+    assert_eq!(
+        entries[0],
+        (
+            D3D11_SECTION.into(),
+            Some("0.000000".into()),
+            None,
+            "-2.000000".into()
+        )
+    );
+    assert_eq!(
+        entries[1],
+        (
+            "VulkanDrv.VulkanRenderDevice".into(),
+            None,
+            Some("-2.000000".into()),
+            "-2.000000".into()
+        )
+    );
+    import(&fx, &plan, &[look::lod::ID]).unwrap();
+    assert_eq!(
+        ut_value(&fx, "Engine.Engine", "GameRenderDevice").as_deref(),
+        Some(D3D11_SECTION)
+    );
+    assert_eq!(
+        ut_value(&fx, "VulkanDrv.VulkanRenderDevice", "LODBias").as_deref(),
+        Some("-2.000000")
+    );
+
+    // This install's own file: nothing to bring, whatever renderer reads
+    // what.
+    let fx = fixture();
+    set_here(&fx, D3D11_SECTION, "LODBias", "-1.000000");
+    set_here(&fx, "OpenGLDrv.OpenGLRenderDevice", "LODBias", "0.000000");
+    let own = fx.read("UnrealTournament.ini");
+    fx.write_old("UnrealTournament.ini", &own);
+    fx.write_old("User.ini", old_user_469e());
+    fx.write_old("D3D11Drv.dll", OLD_D3D11);
+    as_export(&fx);
+    known_d3d11(|| {
+        let plan = plan_of(&fx);
+        assert!(row(&plan, look::lod::ID).is_none());
+        import(&fx, &plan, &[]).unwrap();
+        assert_eq!(fx.read("UnrealTournament.ini"), own);
     });
 }

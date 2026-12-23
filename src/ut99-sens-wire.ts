@@ -10,12 +10,38 @@ export interface Ut99MouseBasis {
   dpi: number | null;
 }
 
+// Mirrors ncp_host ut99::mouse::FovMode: the field of view mode (FOVFix).
+export type FovMode = "stretch" | "hor_plus";
+
 // Mirrors src-tauri ut99::mouse::Ut99MouseShared: the shared boxes the
-// player typed in; null keeps the file's value.
+// player typed in; null keeps the file's value. `mode` is the field of view
+// mode the editor shows (the file's unless the player switched it).
 export interface Ut99MouseShared {
   fov: number | null;
   turnSpeed: number | null;
   lookSpeed: number | null;
+  mode: FovMode | null;
+}
+
+// The field of view values of src-tauri ut99::mouse::Ut99MouseNow the field
+// of view box is filled from.
+export interface FovReading {
+  mode: FovMode;
+  // The number the game's video menu shows in the file's mode.
+  menu_fov: number;
+  // The number after a switch to the other mode that keeps the picture;
+  // null when the screen size is not known (the picture can't be kept).
+  flip_fov: number | null;
+}
+
+// What the field of view box shows, not typed in, with the editor in
+// `mode`: the file's number in its own mode; after a switch, the number that
+// keeps the picture, at two decimals (`89.73`, `106`), or nothing when the
+// screen size is not known (the player types the number; a switch alone is
+// refused). Switching back shows the file's number exactly again.
+export function fovBox(now: FovReading, mode: FovMode): string {
+  if (mode === now.mode) return String(now.menu_fov);
+  return now.flip_fov === null ? "" : String(Number(now.flip_fov.toFixed(2)));
 }
 
 // The editor's two ways: the distance (or the game's sensitivity), or UT4.
@@ -45,6 +71,10 @@ export interface MouseBoxes {
   fovTyped: boolean;
   turnSpeedTyped: boolean;
   lookSpeedTyped: boolean;
+  // The field of view mode the editor shows (null before the first
+  // reading), and whether the player switched it.
+  fovMode: FovMode | null;
+  fovModeTyped: boolean;
 }
 
 export interface MouseRequest {
@@ -78,12 +108,15 @@ function sharedValue(typed: boolean, text: string): number | null | "bad" {
 // What `way`'s Apply sends with the boxes `m` and the basis they were
 // filled from, or why it can't be sent. The preview uses the same, so it
 // refuses in the same words. The field of view and each mouse speed go only
-// when the player typed them: otherwise the game's own stay. The distance
-// way sends the distance (typed, or as shown) unless the Game sensitivity
-// box was typed in last; then it sends that sensitivity. `shown` is the
-// basis of the boxes the change rests on that the player did not type in,
-// sent with the change only; with the distance as shown it carries the DPI
-// that distance was worked out at, none with the DPI box empty.
+// when the player typed them: otherwise the game's own stay. The field of
+// view mode the editor shows always goes; a switch with the field of view
+// box left as shown keeps the picture (the backend works the number out).
+// The distance way sends the distance (typed, or as shown) unless the Game
+// sensitivity box was typed in last; then it sends that sensitivity.
+// `shown` is the basis of the boxes the change rests on that the player did
+// not type in, sent with the change only; with the distance as shown it
+// carries the DPI that distance was worked out at, none with the DPI box
+// empty.
 export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | null): MouseRequest | string {
   const fov = sharedValue(m.fovTyped, m.fov);
   const turnSpeed = sharedValue(m.turnSpeedTyped, m.turnSpeed);
@@ -91,7 +124,7 @@ export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | nu
   if (fov === "bad") return "Type your field of view.";
   if (turnSpeed === "bad") return "Type your mouse speed left/right.";
   if (lookSpeed === "bad") return "Type your mouse speed up/down.";
-  const shared: Ut99MouseShared = { fov, turnSpeed, lookSpeed };
+  const shared: Ut99MouseShared = { fov, turnSpeed, lookSpeed, mode: m.fovMode };
   // A box the player did not type in shows the file's value, or one filled
   // in from it: the change rests on the basis. On the distance way that is
   // also the box not sent (filled in from the other one), when it shows a
@@ -99,7 +132,11 @@ export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | nu
   const sendsSens = m.last === "sens";
   const other = sendsSens ? m.cm : m.gameSens;
   const rests =
-    !m.fovTyped || !m.turnSpeedTyped || !m.lookSpeedTyped || (way === "cm" && (m.last === null || other.trim() !== ""));
+    !m.fovTyped ||
+    !m.turnSpeedTyped ||
+    !m.lookSpeedTyped ||
+    !m.fovModeTyped ||
+    (way === "cm" && (m.last === null || other.trim() !== ""));
   // The distance box left as shown is the turn at the DPI it was read at.
   const shownTurn = way === "cm" && m.last === null;
   const shown = basis && rests ? { values: basis.values, dpi: shownTurn ? basis.dpi : null } : null;
@@ -135,7 +172,7 @@ export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | nu
 export function previewWanted(way: Way, m: MouseBoxes): boolean {
   const field = way === "ut4" ? m.ut4Sensitivity : m.last === "sens" ? m.gameSens : m.cm;
   if (field.trim() !== "") return true;
-  return way === "cm" && m.last === null && (m.fovTyped || m.turnSpeedTyped || m.lookSpeedTyped);
+  return way === "cm" && m.last === null && (m.fovTyped || m.turnSpeedTyped || m.lookSpeedTyped || m.fovModeTyped);
 }
 
 // The game's values read now differ from those read before, so an After

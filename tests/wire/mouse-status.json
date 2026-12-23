@@ -1,0 +1,54 @@
+{
+  "hor_plus": {
+    "cm360": 19.124782475002895,
+    "dpi": 800,
+    "flip_fov": 106.26020050048828,
+    "fov": 106.26020050048828,
+    "inexact": [],
+    "look": null,
+    "look_speed": 1.0,
+    "menu_fov": 90.0,
+    "mode": "hor_plus",
+    "screen": {
+      "from_desktop": false,
+      "height": 1440,
+      "width": 2560
+    },
+    "sensitivity": 6.0,
+    "speed": 1.0
+  },
+  "hor_plus_no_screen": {
+    "cm360": 18.474574730200295,
+    "dpi": 800,
+    "flip_fov": null,
+    "fov": 110.0,
+    "inexact": [
+      "Your UnrealTournament.ini doesn't say your screen size, so the launcher can't tell exactly how wide your Hor+ view is."
+    ],
+    "look": null,
+    "look_speed": 1.0,
+    "menu_fov": 90.0,
+    "mode": "hor_plus",
+    "screen": null,
+    "sensitivity": 6.0,
+    "speed": 1.0
+  },
+  "stretch": {
+    "cm360": 19.171728493604075,
+    "dpi": 800,
+    "flip_fov": 89.7291259765625,
+    "fov": 106.0,
+    "inexact": [],
+    "look": null,
+    "look_speed": 1.0,
+    "menu_fov": 106.0,
+    "mode": "stretch",
+    "screen": {
+      "from_desktop": false,
+      "height": 1080,
+      "width": 1920
+    },
+    "sensitivity": 6.0,
+    "speed": 1.0
+  }
+}

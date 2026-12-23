@@ -948,11 +948,22 @@ pub fn never(file: SettingsFile, section: &str, key: &str) -> Option<Never> {
     let same = |(f, s, k): &(SettingsFile, &str, &str)| {
         *f == file && s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key)
     };
-    if force::governs(file, section, key) {
-        let rule = force::RULES
-            .iter()
-            .find(|r| r.file == file && r.key.eq_ignore_ascii_case(key.trim_ascii()));
-        return Some(Never::Forced(rule.map_or("", |r| r.sentence)));
+    // A rule that holds an exact value keeps the key out. A rule that only
+    // caps a renderer setting lets the old value come over through the
+    // picture's own row (`look::lod`), which writes only values that keep
+    // the rule; here it is a device setting like the rest of its section.
+    let rule = force::RULES.iter().find(|r| {
+        r.file == file
+            && r.key.eq_ignore_ascii_case(key.trim_ascii())
+            && force::governs(file, section, key)
+    });
+    if let Some(rule) = rule {
+        let capped = rule.kind == force::Kind::AtMost
+            && rule.sections == force::Sections::Renderers
+            && is_device_section(section);
+        if !capped {
+            return Some(Never::Forced(rule.sentence));
+        }
     }
     if is_secret_entry(section, key) {
         return Some(Never::Secret);
@@ -1120,12 +1131,9 @@ mod tests {
             )
         };
         let cases: [(SettingsFile, &str, &str, Never); 27] = [
-            (
-                Game,
-                "D3D11Drv.D3D11RenderDevice",
-                "LODBias",
-                forced("LODBias"),
-            ),
+            // Capped, not fixed: the picture's own row brings it over
+            // (`look::lod`); here it is a device setting.
+            (Game, "D3D11Drv.D3D11RenderDevice", "LODBias", Never::Device),
             (
                 Game,
                 "D3D9Drv.D3D9RenderDevice",

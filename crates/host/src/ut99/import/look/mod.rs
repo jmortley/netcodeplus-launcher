@@ -14,10 +14,14 @@
 //!
 //! An export file carries no binary. Its marker names the build of each
 //! renderer instead, as the export identified it in the launcher's install
-//! ([`install_builds`]); only a name of the same table counts
-//! ([`recorded`]).
+//! ([`install_builds`]); only a name of the same table counts, or the
+//! value saying the build was one the table didn't know ([`recorded`]).
+//!
+//! A renderer file the table doesn't know is read with the latest audited
+//! formulas ([`model::Profile::latest_audited`]), and the list says so.
 
 pub mod builds;
+pub mod lod;
 mod md5;
 pub mod model;
 mod source;
@@ -78,6 +82,17 @@ impl Skip {
     }
 }
 
+/// How the build the settings are read with was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matched {
+    /// A build of the table: ACE's name of it (the first match).
+    Known(&'static str),
+    /// The renderer's file is no build the table knows: read with the
+    /// latest audited formulas ([`Profile::latest_audited`]). Never named as
+    /// a build.
+    Assumed,
+}
+
 /// The old install's renderer as identified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -87,8 +102,8 @@ pub struct Found {
     pub profile: Profile,
     /// The system it is built for.
     pub platform: Platform,
-    /// ACE's name of the build (the first match).
-    pub ident: &'static str,
+    /// How the build was found.
+    pub matched: Matched,
 }
 
 /// What [`prepare`] made of the old folder.
@@ -97,10 +112,11 @@ pub struct Prepared {
     /// The look, or why there is none; `None` when the old folder has no
     /// `UnrealTournament.ini`, or one that names no renderer.
     pub outcome: Option<Result<Look, Skip>>,
-    /// The build, when known.
+    /// The build, when known or assumed.
     pub found: Option<Found>,
     /// What the list depends on beyond the settings files: the active
-    /// renderer and the size and MD5 of every file of it looked at.
+    /// renderer, the size and MD5 of every file of it looked at, and
+    /// whether its build was known (which) or assumed.
     pub token: String,
 }
 
@@ -109,12 +125,55 @@ pub struct Prepared {
 enum Candidate {
     /// A build of the table.
     Known(Build),
-    /// Read, but no build the table knows.
-    Unknown,
+    /// Read, but no build the table knows; built for this system (by its
+    /// extension).
+    Unknown(Platform),
     /// There, but not a regular file of at most [`MAX_BINARY_BYTES`] inside
     /// the folder it may come from, or not readable.
     Unusable,
 }
+
+/// The build the settings of a renderer are read with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Identified {
+    /// A build of the table.
+    Known(Build),
+    /// No build the table knows, for this system.
+    Assumed(Platform),
+}
+
+impl Identified {
+    /// The formulas and system to read `renderer`'s settings with. An
+    /// assumed build is read as the build installed in `game` reads them
+    /// ([`installed`]); when that one isn't known either, with the latest
+    /// audited formulas ([`Profile::latest_audited`]).
+    fn reading(self, renderer: Renderer, game: &Path, table: &[Build]) -> (Profile, Platform) {
+        match self {
+            Self::Known(b) => (b.profile, b.platform),
+            Self::Assumed(platform) => match installed(game, renderer, table) {
+                Ok(Self::Known(here)) => (here.profile, platform),
+                Ok(Self::Assumed(_)) | Err(_) => (Profile::latest_audited(renderer), platform),
+            },
+        }
+    }
+
+    /// What an export's marker records for it ([`recorded`] reads it back).
+    const fn marker(self) -> &'static str {
+        match self {
+            Self::Known(b) => b.ident,
+            Self::Assumed(Platform::Windows) => UNKNOWN_WINDOWS,
+            Self::Assumed(Platform::Linux) => UNKNOWN_LINUX,
+        }
+    }
+}
+
+/// What an export's marker records for a renderer whose file is no build
+/// the table knows, by the system the file is built for. Never an ACE name
+/// (those start `UT v`), so a launcher that doesn't know these values finds
+/// no build for them, as for any name it doesn't know.
+pub const UNKNOWN_WINDOWS: &str = "unknown build (Windows)";
+/// See [`UNKNOWN_WINDOWS`].
+pub const UNKNOWN_LINUX: &str = "unknown build (Linux)";
 
 /// `path` resolved, or as given.
 fn resolved(path: &Path) -> PathBuf {
@@ -175,17 +234,24 @@ fn candidates(
                 && b.md5 == md5
                 && b.file.eq_ignore_ascii_case(&file_name)
         });
-        found.push(build.map_or(Candidate::Unknown, |b| Candidate::Known(*b)));
+        let platform = if ext == "so" {
+            Platform::Linux
+        } else {
+            Platform::Windows
+        };
+        found.push(build.map_or(Candidate::Unknown(platform), |b| Candidate::Known(*b)));
     }
     found
 }
 
 /// The one build of `found` to read with: [`Skip::Unknown`] when any file
-/// is unusable or none is known, [`Skip::Ambiguous`] when the known ones
-/// use different formulas. With `strict`, a file the table doesn't know
-/// beside a known one is [`Skip::Ambiguous`] too: the settings may belong
-/// to the unknown build, whose formulas can't be told.
-fn one_profile(found: &[Candidate], strict: bool) -> Result<Build, Skip> {
+/// is unusable, [`Skip::Ambiguous`] when the known ones use different
+/// formulas. With `strict`, a file the table doesn't know beside a known
+/// one is [`Skip::Ambiguous`] too: the settings may belong to the unknown
+/// build, whose formulas can't be told. When none is known, the build is
+/// assumed ([`Identified::Assumed`]) if every file is for the same system,
+/// else [`Skip::Ambiguous`].
+fn one_profile(found: &[Candidate], strict: bool) -> Result<Identified, Skip> {
     if found.contains(&Candidate::Unusable) {
         return Err(Skip::Unknown);
     }
@@ -193,15 +259,29 @@ fn one_profile(found: &[Candidate], strict: bool) -> Result<Build, Skip> {
         .iter()
         .filter_map(|c| match c {
             Candidate::Known(b) => Some(*b),
-            Candidate::Unknown | Candidate::Unusable => None,
+            Candidate::Unknown(_) | Candidate::Unusable => None,
         })
         .collect();
-    let first = *known.first().ok_or(Skip::Unknown)?;
-    if strict && found.contains(&Candidate::Unknown) {
+    let unknown: Vec<Platform> = found
+        .iter()
+        .filter_map(|c| match c {
+            Candidate::Unknown(p) => Some(*p),
+            Candidate::Known(_) | Candidate::Unusable => None,
+        })
+        .collect();
+    let Some(first) = known.first().copied() else {
+        let platform = *unknown.first().ok_or(Skip::Unknown)?;
+        return if unknown.iter().all(|p| *p == platform) {
+            Ok(Identified::Assumed(platform))
+        } else {
+            Err(Skip::Ambiguous)
+        };
+    };
+    if strict && !unknown.is_empty() {
         return Err(Skip::Ambiguous);
     }
     if known.iter().all(|b| b.profile == first.profile) {
-        Ok(first)
+        Ok(Identified::Known(first))
     } else {
         Err(Skip::Ambiguous)
     }
@@ -210,10 +290,12 @@ fn one_profile(found: &[Candidate], strict: bool) -> Result<Build, Skip> {
 /// Identify the build of `renderer` for the settings of `old`.
 ///
 /// - The files next to the settings files decide; one that is there but
-///   can't be read or isn't known refuses the look.
+///   can't be read refuses the look, one the table doesn't know is assumed
+///   to be the latest audited build.
 /// - Only when there is none there, the `System` and `System64` folders of
 ///   the UT99 folder: all their known files must use the same formulas
-///   (files there the table doesn't know are passed over).
+///   (files there the table doesn't know are passed over, and decide only
+///   when none is known).
 /// - Only when there is none in either and `old` is an export file, the
 ///   build its marker names ([`recorded`]).
 ///
@@ -222,9 +304,9 @@ fn one_profile(found: &[Candidate], strict: bool) -> Result<Build, Skip> {
 fn identify(
     old: &OldFolder,
     renderer: Renderer,
-    table: &[Build],
+    (table, game): (&[Build], &Path),
     token: &mut String,
-) -> Result<Build, Skip> {
+) -> Result<Identified, Skip> {
     match identify_in(
         (&old.system, &old.root, &old.boundary),
         renderer,
@@ -232,7 +314,7 @@ fn identify(
         token,
     ) {
         Err(Skip::NoBinary) if old.from == Source::Export => {
-            recorded(&old.renderers, renderer, table, token)
+            recorded(&old.renderers, renderer, (table, game), token)
         }
         found => found,
     }
@@ -246,7 +328,7 @@ fn identify_in(
     renderer: Renderer,
     table: &[Build],
     token: &mut String,
-) -> Result<Build, Skip> {
+) -> Result<Identified, Skip> {
     let beside = candidates(system, renderer, boundary, table, token);
     if !beside.is_empty() {
         return one_profile(&beside, true);
@@ -270,21 +352,28 @@ fn identify_in(
 }
 
 /// The build an export file's marker names for `renderer` in `named`
-/// (renderer package, ACE's name of the build): only a build of `table` for
-/// that renderer counts; any other name, or none, is [`Skip::NoBinary`].
+/// (renderer package, the build's label): a build of `table` for that
+/// renderer is known. Any other label that isn't empty is a build this
+/// launcher doesn't know, assumed ([`Identified::Assumed`]): read as the
+/// build installed here reads it ([`Identified::reading`]). Its system is
+/// the one [`UNKNOWN_WINDOWS`] or [`UNKNOWN_LINUX`] states; for any other
+/// label, the system of the game installed here ([`installed_platform`]).
+/// No entry for the renderer, or an empty or blank label, is
+/// [`Skip::NoBinary`].
 ///
-/// The marker is not authenticated: a wrong name can only make the launcher
-/// read that file's picture settings with the formulas of another known
-/// build. The player sees every value in the list before Import, a unit
-/// writing a setting PG checks or requires stays out ([`list`]), and
-/// nothing else follows from the build: no file is read, copied or loaded
-/// because of it and no path is made from it.
+/// The marker is not authenticated: a wrong label can only make the
+/// launcher read that file's picture settings with the formulas of another
+/// known build or those of the build installed here. The player sees every
+/// value in the list before Import, a unit writing a setting PG checks or
+/// requires stays out ([`list`]), and nothing else follows from the label:
+/// no file is read, copied or loaded because of it and no path is made
+/// from it.
 fn recorded(
     named: &[(String, String)],
     renderer: Renderer,
-    table: &[Build],
+    (table, game): (&[Build], &Path),
     token: &mut String,
-) -> Result<Build, Skip> {
+) -> Result<Identified, Skip> {
     let ident = named
         .iter()
         .find(|(package, _)| package.eq_ignore_ascii_case(renderer.package()))
@@ -294,20 +383,40 @@ fn recorded(
         renderer.package(),
         ident.unwrap_or_default()
     ));
-    ident
-        .and_then(|ident| {
-            table
-                .iter()
-                .find(|b| b.renderer == renderer && b.ident == ident)
+    match ident {
+        None => Err(Skip::NoBinary),
+        Some(label) if label.trim().is_empty() => Err(Skip::NoBinary),
+        Some(UNKNOWN_WINDOWS) => Ok(Identified::Assumed(Platform::Windows)),
+        Some(UNKNOWN_LINUX) => Ok(Identified::Assumed(Platform::Linux)),
+        Some(ident) => Ok(table
+            .iter()
+            .find(|b| b.renderer == renderer && b.ident == ident)
+            .map_or_else(
+                || Identified::Assumed(installed_platform(game, renderer, table)),
+                |b| Identified::Known(*b),
+            )),
+    }
+}
+
+/// The system of the game installed in `game`: that of its file of
+/// `renderer`, else of the first renderer it has a file of, else Windows
+/// (the system the import assumes elsewhere when none is known).
+fn installed_platform(game: &Path, renderer: Renderer, table: &[Build]) -> Platform {
+    std::iter::once(renderer)
+        .chain(Renderer::ALL)
+        .find_map(|r| match installed(game, r, table) {
+            Ok(Identified::Known(b)) => Some(b.platform),
+            Ok(Identified::Assumed(p)) => Some(p),
+            Err(_) => None,
         })
-        .copied()
-        .ok_or(Skip::NoBinary)
+        .unwrap_or(Platform::Windows)
 }
 
 /// For each renderer, the build its files in the launcher's game folder
 /// `game` are, found as for a picked folder ([`identify`]), as (renderer
-/// package, ACE's name of the build); only builds the table knows. What an
-/// export's marker records. Reads the game folder only.
+/// package, ACE's name of the build); a file the table doesn't know as
+/// [`UNKNOWN_WINDOWS`] or [`UNKNOWN_LINUX`], never a known build's name.
+/// What an export's marker records. Reads the game folder only.
 #[must_use]
 pub fn install_builds(game: &Path) -> Vec<(String, String)> {
     #[cfg(test)]
@@ -318,25 +427,37 @@ pub fn install_builds(game: &Path) -> Vec<(String, String)> {
 }
 
 fn install_builds_with(game: &Path, table: &[Build]) -> Vec<(String, String)> {
+    Renderer::ALL
+        .iter()
+        .filter_map(|r| {
+            installed(game, *r, table)
+                .ok()
+                .map(|b| (r.package().to_string(), b.marker().to_string()))
+        })
+        .collect()
+}
+
+/// The build of `renderer` in the launcher's game folder `game`, found as
+/// for a picked folder ([`identify_in`]).
+fn installed(game: &Path, renderer: Renderer, table: &[Build]) -> Result<Identified, Skip> {
     let system = find_in(game, "System")
         .ok()
         .flatten()
         .unwrap_or_else(|| game.join("System"));
     let boundary = resolved(game);
-    Renderer::ALL
-        .iter()
-        .filter_map(|r| {
-            identify_in((&system, game, &boundary), *r, table, &mut String::new())
-                .ok()
-                .map(|b| (r.package().to_string(), b.ident.to_string()))
-        })
-        .collect()
+    identify_in(
+        (&system, game, &boundary),
+        renderer,
+        table,
+        &mut String::new(),
+    )
 }
 
 /// Read the look of `old` (see the module docs), with the builds of
-/// `table`.
+/// `table`; `game` is the launcher's game folder, whose build of the
+/// renderer reads an old file of a build the table doesn't know.
 #[must_use]
-pub fn prepare(old: &OldFolder, table: &[Build]) -> Prepared {
+pub fn prepare(old: &OldFolder, table: &[Build], game: &Path) -> Prepared {
     let Some(file) = old.file(SettingsFile::UnrealTournament) else {
         return Prepared {
             outcome: None,
@@ -362,11 +483,21 @@ pub fn prepare(old: &OldFolder, table: &[Build]) -> Prepared {
     let found = renderer.and_then(|r| {
         token.push_str(r.section());
         token.push('\n');
-        identify(old, r, table, &mut token).map(|b| Found {
-            renderer: r,
-            profile: b.profile,
-            platform: b.platform,
-            ident: b.ident,
+        identify(old, r, (table, game), &mut token).map(|b| {
+            let (profile, platform) = b.reading(r, game, table);
+            let matched = match b {
+                Identified::Known(build) => Matched::Known(build.ident),
+                Identified::Assumed(_) => Matched::Assumed,
+            };
+            // Known and assumed read differently: a list made one way
+            // can't be imported the other way.
+            token.push_str(&format!("read|{matched:?}|{profile:?}|{platform:?}\n"));
+            Found {
+                renderer: r,
+                profile,
+                platform,
+                matched,
+            }
         })
     });
     match found {
@@ -397,12 +528,12 @@ thread_local! {
 
 /// [`prepare`] with the builds the import knows ([`builds::BUILDS`]).
 #[must_use]
-pub fn prepare_known(old: &OldFolder) -> Prepared {
+pub fn prepare_known(old: &OldFolder, game: &Path) -> Prepared {
     #[cfg(test)]
     if let Some(table) = TEST_BUILDS.with_borrow(Clone::clone) {
-        return prepare(old, &table);
+        return prepare(old, &table, game);
     }
-    prepare(old, builds::BUILDS)
+    prepare(old, builds::BUILDS, game)
 }
 
 /// The ids of the look's rows.
@@ -482,6 +613,9 @@ pub struct Listed {
     pub kept: Vec<String>,
     /// The line naming the export file's settings passed over.
     pub skipped: Option<String>,
+    /// The line saying the settings were read as the latest audited build's
+    /// ([`Matched::Assumed`]), when a unit of the look is listed.
+    pub assumed: Option<String>,
 }
 
 /// The rows of `prepared` against this install's `target`. A folder (the
@@ -505,6 +639,9 @@ fn list_folder(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         None => return listed,
         Some(Err(skip)) => {
             listed.kept.push(skip.sentence(old.from).to_string());
+            if let Some(renderer) = add_lod(&mut listed, old, target, false) {
+                listed.note = (!listed.rows.is_empty()).then(|| folder_note(renderer, old));
+            }
             return listed;
         }
         Some(Ok(look)) => look,
@@ -574,14 +711,83 @@ fn list_folder(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
             question: None,
         });
     }
+    listed.assumed = assumed_line(prepared, look, !listed.rows.is_empty());
+    // A build the table doesn't know may have settings this install's
+    // doesn't: named as for an export file. A known build lists as before.
+    if prepared
+        .found
+        .as_ref()
+        .is_some_and(|f| f.matched == Matched::Assumed)
+    {
+        listed.skipped = skipped_line(&passed_over(look, old, index), old.from);
+    }
+    add_lod(&mut listed, old, target, false);
     if !listed.rows.is_empty() {
-        listed.note = Some(format!(
-            "These come from the {} settings in {} and are set for every renderer here. The renderer you play with stays the same.",
-            look.renderer.name(),
-            old.from.picked()
-        ));
+        listed.note = Some(folder_note(look.renderer, old));
     }
     listed
+}
+
+/// The line for settings read as the latest audited build's, when the build
+/// was assumed and `listed` (a unit of the look is on the list).
+fn assumed_line(prepared: &Prepared, look: &Look, listed: bool) -> Option<String> {
+    let assumed = prepared
+        .found
+        .as_ref()
+        .is_some_and(|f| f.matched == Matched::Assumed);
+    (assumed && listed).then(|| {
+        format!(
+            "The launcher doesn't know this version of {}, so it read these settings the way your game here does. Check the picture in the game after importing.",
+            look.renderer.name()
+        )
+    })
+}
+
+/// The line under the Picture group of a folder.
+fn folder_note(renderer: Renderer, old: &OldFolder) -> String {
+    format!(
+        "These come from the {} settings in {} and are set for every renderer here. The renderer you play with stays the same.",
+        renderer.name(),
+        old.from.picked()
+    )
+}
+
+/// The texture sharpness row ([`lod::list`]) and its "Kept as it is" line,
+/// when `old` was played with a renderer the launcher offers (which one,
+/// returned): a plain number needs none of the formulas of its build.
+fn add_lod(
+    listed: &mut Listed,
+    old: &OldFolder,
+    target: &Target,
+    export: bool,
+) -> Option<Renderer> {
+    let renderer = source::active(old.file(SettingsFile::UnrealTournament)?)?.ok()?;
+    let lod = lod::list(old, renderer, target, export);
+    listed.rows.extend(lod.row);
+    listed.kept.extend(lod.kept);
+    Some(renderer)
+}
+
+/// The line under the Picture group of an export file, whose rows come
+/// after `switched` renderer rows.
+fn export_note(
+    listed: &Listed,
+    renderer: Renderer,
+    old: &OldFolder,
+    switched: bool,
+) -> Option<String> {
+    (listed.rows.len() > usize::from(switched)).then(|| {
+        let stays = if switched {
+            ""
+        } else {
+            " The renderer you play with stays the same."
+        };
+        format!(
+            "These come from the {} settings in {} and are set for every renderer here.{stays}",
+            renderer.name(),
+            old.from.picked()
+        )
+    })
 }
 
 /// [`list`] for an export file.
@@ -603,6 +809,9 @@ fn list_export(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         None => return listed,
         Some(Err(skip)) => {
             listed.kept.push(skip.sentence(old.from).to_string());
+            if let Some(renderer) = add_lod(&mut listed, old, target, true) {
+                listed.note = export_note(&listed, renderer, old, switched.is_some());
+            }
             return listed;
         }
         Some(Ok(look)) => look,
@@ -616,7 +825,7 @@ fn list_export(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
         .found
         .as_ref()
         .map_or(Platform::Windows, |f| f.platform);
-    let pairs = both_looks(look, old, &here, platform);
+    let pairs = both_looks(look, old, &here, (platform, &target.game));
     let marked = |section: &str, key: &str| {
         let is = |f: SettingsFile, s: &str, k: &str| {
             f == SettingsFile::UnrealTournament
@@ -689,19 +898,14 @@ fn list_export(prepared: &Prepared, old: &OldFolder, target: &Target, index: &In
             question: None,
         });
     }
+    listed.assumed = assumed_line(
+        prepared,
+        look,
+        listed.rows.len() > usize::from(switched.is_some()),
+    );
     listed.skipped = skipped_line(&passed_over(look, old, index), old.from);
-    if listed.rows.len() > usize::from(switched.is_some()) {
-        let stays = if switched.is_some() {
-            ""
-        } else {
-            " The renderer you play with stays the same."
-        };
-        listed.note = Some(format!(
-            "These come from the {} settings in {} and are set for every renderer here.{stays}",
-            look.renderer.name(),
-            old.from.picked()
-        ));
-    }
+    add_lod(&mut listed, old, target, true);
+    listed.note = export_note(&listed, look.renderer, old, switched.is_some());
     listed
 }
 
@@ -846,7 +1050,7 @@ fn both_looks(
     look: &Look,
     old: &OldFolder,
     here: &OldFile,
-    platform: Platform,
+    (platform, game): (Platform, &Path),
 ) -> Vec<(Look, Look, SameInputs)> {
     let Some(file) = old.file(SettingsFile::UnrealTournament) else {
         return Vec::new();
@@ -859,8 +1063,8 @@ fn both_looks(
                     look.clone()
                 } else {
                     let (profile, platform) =
-                        recorded(&old.renderers, r, table, &mut String::new())
-                            .map_or((Profile::Rc7, platform), |b| (b.profile, b.platform));
+                        recorded(&old.renderers, r, (table, game), &mut String::new())
+                            .map_or((Profile::Rc7, platform), |b| b.reading(r, game, table));
                     source::read_export(file, r, profile, platform)
                 };
                 let mine = here_look(here, r);

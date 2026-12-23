@@ -917,7 +917,7 @@ fn picture_settings_come_over_from_an_export_as_from_the_folder() {
 }
 
 #[test]
-fn a_marker_without_a_known_build_brings_no_picture_settings() {
+fn a_marker_without_a_build_for_the_renderer_brings_no_picture_settings() {
     with_builds(|| {
         let source = picture_install();
         let target = fixture();
@@ -926,11 +926,9 @@ fn a_marker_without_a_known_build_brings_no_picture_settings() {
         let folder = unpack::unpack(&zip_path, &out.path().join("u")).unwrap();
         let line = super::look::Skip::NoBinary.sentence(super::read::Source::Export);
         for (what, renderers) in [
-            (
-                "unknown build",
-                Some(serde_json::json!({ "D3D11Drv": "UT v999 - made up" })),
-            ),
             ("no renderers", None),
+            ("empty label", Some(serde_json::json!({ "D3D11Drv": "" }))),
+            ("blank label", Some(serde_json::json!({ "D3D11Drv": "  " }))),
             ("not text", Some(serde_json::json!({ "D3D11Drv": 7 }))),
             ("not a map", Some(serde_json::json!(["D3D11Drv", KNOWN]))),
             (
@@ -1024,7 +1022,8 @@ fn every_line_of_a_list_from_an_export_names_the_file() {
             b"[ClientSettings]\r\nbShowFPS=\0True\r\n",
         )
         .unwrap();
-        set_renderers(&folder, Some(serde_json::json!({ "D3D11Drv": "UT v999" })));
+        // No build for the renderer: the picture settings stay, and say so.
+        set_renderers(&folder, Some(serde_json::json!({ "D3D11Drv": "" })));
         let plan = plan_for(&folder, &target);
         let text = serde_json::to_string(&plan.preview).unwrap();
         assert!(!text.contains("folder you picked"), "{text}");
@@ -1497,4 +1496,148 @@ fn a_long_refusal_names_the_first_three_and_counts_the_rest() {
         err.starts_with("Your settings don't pass PG's settings check, so they can't be exported (14 settings: Direct3D 11: UseVSync, OpenGL: SwapInterval, Vulkan: UseVSync, and 11 more)."),
         "{err}"
     );
+}
+
+#[test]
+fn a_negative_lod_bias_is_kept_exported_and_comes_over_from_the_zip() {
+    with_builds(|| {
+        let source = picture_install();
+        set_game(
+            &source,
+            "D3D11Drv.D3D11RenderDevice",
+            "LODBias",
+            "-1.000000",
+        );
+        // The launcher's own rule leaves it alone, and the export's check
+        // takes it.
+        held(&source);
+        let files = crate::ut99::check::PlayerFiles::load(&source.system()).unwrap();
+        assert!(crate::ut99::force::fixes(&files)
+            .iter()
+            .all(|f| f.rule.key != "LODBias"));
+        export::ready(&source.root, gate()).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = export_to(&source, out.path(), "backup.zip");
+        let folder = unpack::unpack(&zip_path, &out.path().join("u")).unwrap();
+
+        // Into this install itself: nothing to bring.
+        let own = plan_for(&folder, &source);
+        assert!(own.preview.rows().all(|r| r.id != super::look::lod::ID));
+
+        // Into another install: every renderer that reads it gets it.
+        let target = fixture();
+        let plan = plan_for(&folder, &target);
+        let lod = plan
+            .preview
+            .rows()
+            .find(|r| r.id == super::look::lod::ID)
+            .expect("a texture sharpness row");
+        assert!(lod.ticked);
+        assert_eq!(lod.entries.len(), 5);
+        assert!(lod.entries.iter().all(|e| e.yours == "-1.000000"));
+        assert!(lod
+            .entries
+            .iter()
+            .all(|e| !e.section.starts_with("ICBINDx11Drv")));
+    });
+}
+
+#[test]
+fn an_export_from_an_unknown_build_says_so_and_stays_assumed_on_import() {
+    with_builds(|| {
+        let source = picture_install();
+        // A build of Direct3D 11 the table doesn't know.
+        fs::write(
+            source.system().join("D3D11Drv.dll"),
+            b"a newer D3D11Drv.dll",
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = export_to(&source, out.path(), "backup.zip");
+        let marker: serde_json::Value =
+            serde_json::from_slice(&entries(&zip_path)[MARKER]).unwrap();
+        // Never the name of a known build.
+        assert_eq!(
+            marker["renderers"]["D3D11Drv"],
+            super::look::UNKNOWN_WINDOWS
+        );
+        assert!(![KNOWN, OTHER_KNOWN]
+            .iter()
+            .any(|k| marker["renderers"]["D3D11Drv"] == *k));
+        let folder = unpack::unpack(&zip_path, &out.path().join("u")).unwrap();
+
+        // Into an install with a known build: read as that one, and said.
+        let target = fixture();
+        fs::write(target.system().join("D3D11Drv.dll"), BIN32).unwrap();
+        let old = read_folder(&folder, &target.root).unwrap();
+        let found = super::look::prepare_known(&old, &target.game())
+            .found
+            .unwrap();
+        assert_eq!(found.matched, super::look::Matched::Assumed);
+        assert_eq!(found.profile, Profile::Rc7);
+        let plan = plan_for(&folder, &target);
+        assert!(picture_rows(&plan)
+            .iter()
+            .any(|r| r.id == super::look::TONE));
+        let notes: Vec<String> = plan
+            .preview
+            .groups
+            .iter()
+            .filter(|g| g.group == policy::Group::Picture)
+            .flat_map(|g| g.notes.clone())
+            .collect();
+        assert!(notes.contains(
+            &"The launcher doesn't know this version of Direct3D 11, so it read these settings the way your game here does. Check the picture in the game after importing."
+                .to_string()
+        ));
+
+        // Into the install it came from: nothing to bring.
+        assert!(picture_rows(&plan_for(&folder, &source)).is_empty());
+    });
+}
+
+#[test]
+fn a_marker_naming_a_build_this_launcher_doesn_t_know_is_read_as_the_build_here() {
+    with_builds(|| {
+        let source = picture_install();
+        let out = tempfile::tempdir().unwrap();
+        let zip_path = export_to(&source, out.path(), "backup.zip");
+        let folder = unpack::unpack(&zip_path, &out.path().join("u")).unwrap();
+        let target = fixture();
+        fs::write(target.system().join("D3D11Drv.dll"), BIN32).unwrap();
+        let line = "The launcher doesn't know this version of Direct3D 11, so it read these settings the way your game here does. Check the picture in the game after importing.".to_string();
+        // A newer launcher's build label, and one made up: neither is in
+        // this table.
+        for label in ["UT v469f - RC9 - 64-bit", "UT v999 - made up"] {
+            set_renderers(&folder, Some(serde_json::json!({ "D3D11Drv": label })));
+            let old = read_folder(&folder, &target.root).unwrap();
+            let found = super::look::prepare_known(&old, &target.game())
+                .found
+                .unwrap();
+            assert_eq!(found.matched, super::look::Matched::Assumed, "{label}");
+            // The system and formulas of the build installed here.
+            assert_eq!(found.platform, Platform::Windows, "{label}");
+            assert_eq!(found.profile, Profile::Rc7, "{label}");
+            let plan = plan_for(&folder, &target);
+            assert!(
+                picture_rows(&plan)
+                    .iter()
+                    .any(|r| r.id == super::look::TONE),
+                "{label}"
+            );
+            assert!(
+                plan.preview
+                    .groups
+                    .iter()
+                    .filter(|g| g.group == policy::Group::Picture)
+                    .any(|g| g.notes.contains(&line)),
+                "{label}"
+            );
+            // Into the install it came from: nothing to bring.
+            assert!(
+                picture_rows(&plan_for(&folder, &source)).is_empty(),
+                "{label}"
+            );
+        }
+    });
 }

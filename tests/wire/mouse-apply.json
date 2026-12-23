@@ -6,13 +6,14 @@
       "boxes": {
         "dpi": "800", "cm": "34.5", "gameSens": "2.1", "ut4Sensitivity": "", "ut4Fov": "",
         "fov": "100", "turnSpeed": "1", "lookSpeed": "1",
-        "last": "cm", "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false
+        "last": "cm", "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "stretch", "fovModeTyped": false
       },
       "call": {
         "command": "ut99_set_mouse",
         "args": {
           "dpi": 800, "cm360": 34.5,
-          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null },
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null, "mode": "stretch" },
           "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
         }
       }
@@ -22,13 +23,14 @@
       "boxes": {
         "dpi": "800", "cm": "34.50", "gameSens": "2.1", "ut4Sensitivity": "", "ut4Fov": "",
         "fov": "110", "turnSpeed": "1", "lookSpeed": "1",
-        "last": null, "fovTyped": true, "turnSpeedTyped": false, "lookSpeedTyped": false
+        "last": null, "fovTyped": true, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "stretch", "fovModeTyped": false
       },
       "call": {
         "command": "ut99_set_mouse",
         "args": {
           "dpi": 800, "cm360": null,
-          "shared": { "fov": 110, "turnSpeed": null, "lookSpeed": null },
+          "shared": { "fov": 110, "turnSpeed": null, "lookSpeed": null, "mode": "stretch" },
           "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 }
         }
       }
@@ -38,13 +40,14 @@
       "boxes": {
         "dpi": "800", "cm": "30", "gameSens": "", "ut4Sensitivity": "", "ut4Fov": "",
         "fov": "105", "turnSpeed": "1.5", "lookSpeed": "-1.5",
-        "last": "cm", "fovTyped": true, "turnSpeedTyped": true, "lookSpeedTyped": true
+        "last": "cm", "fovTyped": true, "turnSpeedTyped": true, "lookSpeedTyped": true,
+        "fovMode": "stretch", "fovModeTyped": true
       },
       "call": {
         "command": "ut99_set_mouse",
         "args": {
           "dpi": 800, "cm360": 30,
-          "shared": { "fov": 105, "turnSpeed": 1.5, "lookSpeed": -1.5 },
+          "shared": { "fov": 105, "turnSpeed": 1.5, "lookSpeed": -1.5, "mode": "stretch" },
           "shown": null
         }
       }
@@ -54,13 +57,65 @@
       "boxes": {
         "dpi": "", "cm": "", "gameSens": "3.000000", "ut4Sensitivity": "", "ut4Fov": "",
         "fov": "100", "turnSpeed": "1", "lookSpeed": "-1",
-        "last": null, "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": true
+        "last": null, "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": true,
+        "fovMode": "stretch", "fovModeTyped": false
       },
       "call": {
         "command": "ut99_set_mouse",
         "args": {
           "dpi": null, "cm360": null,
-          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": -1 },
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": -1, "mode": "stretch" },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
+        }
+      }
+    },
+    {
+      "name": "mode switched to Hor+ alone: the box shows the kept picture and is not sent",
+      "boxes": {
+        "dpi": "800", "cm": "34.50", "gameSens": "3", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "89.73", "turnSpeed": "1", "lookSpeed": "1",
+        "last": null, "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "hor_plus", "fovModeTyped": true
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": null,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null, "mode": "hor_plus" },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 }
+        }
+      }
+    },
+    {
+      "name": "mode switched to Hor+ and a 4:3 angle typed",
+      "boxes": {
+        "dpi": "800", "cm": "34.50", "gameSens": "3", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "95", "turnSpeed": "1", "lookSpeed": "1",
+        "last": null, "fovTyped": true, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "hor_plus", "fovModeTyped": true
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": null,
+          "shared": { "fov": 95, "turnSpeed": null, "lookSpeed": null, "mode": "hor_plus" },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 }
+        }
+      }
+    },
+    {
+      "name": "mode switched to Stretch and a distance typed",
+      "boxes": {
+        "dpi": "800", "cm": "30", "gameSens": "3", "ut4Sensitivity": "", "ut4Fov": "",
+        "fov": "106.26", "turnSpeed": "1", "lookSpeed": "1",
+        "last": "cm", "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "stretch", "fovModeTyped": true
+      },
+      "call": {
+        "command": "ut99_set_mouse",
+        "args": {
+          "dpi": 800, "cm360": 30,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null, "mode": "stretch" },
           "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
         }
       }

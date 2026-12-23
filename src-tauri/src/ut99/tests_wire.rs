@@ -97,7 +97,7 @@ struct SetMouse {
 fn the_mouse_apply_the_tab_sends_is_read_by_the_command() {
     let cases = read("mouse-apply.json");
     let cases = cases["cases"].as_array().expect("cases");
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 7);
     for case in cases {
         let call = &case["call"];
         assert_eq!(call["command"], "ut99_set_mouse");
@@ -110,6 +110,12 @@ fn the_mouse_apply_the_tab_sends_is_read_by_the_command() {
         assert_eq!(set.shared.turn_speed, args["shared"]["turnSpeed"].as_f64());
         assert_eq!(set.shared.look_speed, args["shared"]["lookSpeed"].as_f64());
         assert_eq!(
+            serde_json::to_value(set.shared.mode).expect("JSON"),
+            args["shared"]["mode"],
+            "{}",
+            case["name"]
+        );
+        assert_eq!(
             serde_json::to_value(&set.shown).expect("JSON"),
             args["shown"]
         );
@@ -118,11 +124,37 @@ fn the_mouse_apply_the_tab_sends_is_read_by_the_command() {
         let got = [set.shared.fov, set.shared.turn_speed, set.shared.look_speed];
         assert_eq!(
             sent.values().filter(|v| !v.is_null()).count(),
-            got.iter().flatten().count(),
+            got.iter().flatten().count() + usize::from(set.shared.mode.is_some()),
             "{}",
             case["name"]
         );
     }
+}
+
+/// What the mouse row reads (`mouse-status.json`) is what the backend
+/// sends: the mode, the number the field of view box shows, the number it
+/// shows after a switch of mode and the screen size, for Hor+, Stretch and
+/// Hor+ without a screen size (compared as JSON).
+#[test]
+fn the_mouse_status_the_tab_reads_is_what_the_backend_sends() {
+    let _serial = crate::ut99::content::tests::GLOBALS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sent: serde_json::Map<String, Value> = super::mouse::tests::wire_statuses()
+        .into_iter()
+        .map(|(name, now)| (name.to_string(), serde_json::to_value(now).expect("JSON")))
+        .collect();
+    let sent = Value::Object(sent);
+    if std::env::var_os("NCP_WIRE_WRITE").is_some() {
+        let text = serde_json::to_string_pretty(&sent).expect("JSON") + "\n";
+        fs::write(fixture("mouse-status.json"), text).expect("write the fixture");
+        return;
+    }
+    assert_eq!(
+        read("mouse-status.json"),
+        sent,
+        "tests/wire/mouse-status.json is not what the backend sends; run this test with NCP_WIRE_WRITE=1 to write it"
+    );
 }
 
 // ---- settings backups (`backups.json`) --------------------------------------------

@@ -17,8 +17,9 @@
 //!   other side has with this install's own of that name. A pack larger
 //!   than the import copies is left out and named in [`Exported::left_out`];
 //! - [`MARKER`] at the top: the format version, the launcher's version, the
-//!   build, the time, and for each renderer the known build its files in
-//!   the install are ([`look::install_builds`]), so the import can read the
+//!   build, the time, and for each renderer the build its files in the
+//!   install are, or that it is one the table doesn't know
+//!   ([`look::install_builds`]), so the import can read the
 //!   picture settings without the renderer's binary. It tags the layout
 //!   only; it proves nothing about where a zip came from.
 //!
@@ -172,8 +173,10 @@ pub struct Marker {
     pub arch: Arch,
     /// When the export was made.
     pub exported_at: DateTime<Utc>,
-    /// For each renderer whose files in the install are a known build, ACE's
-    /// name of that build, by renderer package (`D3D11Drv`).
+    /// For each renderer the install has a file of, by renderer package
+    /// (`D3D11Drv`): ACE's name of its build when the import's table knows
+    /// it, else `look::UNKNOWN_WINDOWS` or `look::UNKNOWN_LINUX`
+    /// ([`look::install_builds`]).
     pub renderers: BTreeMap<String, String>,
 }
 
@@ -339,8 +342,10 @@ pub fn passes(files: &PlayerFiles, gate: Gate<'_>) -> Result<(), ExportError> {
 /// PG's value is never one of them. Where its rule adds the key
 /// ([`force::Rule::add_to`]) the launcher writes it. Elsewhere a section
 /// without the key complies: `MaxLogTextureSize` is read by Direct3D 9
-/// only, ICBIND has no `LODBias`, and every renderer that reads `LODBias`
-/// starts it at 0 in its own code (469f sources: `D3D9.cpp` and `OpenGL.cpp`
+/// only, ICBIND has no `LODBias` setting (its samplers always use a bias
+/// of 0: `ICBINDx11Drv/Src/UnICBINDDx11Drv.cpp:3047`, `:3102`), and every
+/// renderer that reads `LODBias` starts it at 0 in its own code (469f
+/// sources: `D3D9.cpp` and `OpenGL.cpp`
 /// `SC_AddFloatConfigParam(…LODBias…, 0.0f)`, `UD3D11RenderDevice.cpp`,
 /// `UVulkanRenderDevice.cpp` and `XOpenGL.cpp` `LODBias = 0`), which keeps
 /// the "at most 0" rule. PG's own files lack those lines.
