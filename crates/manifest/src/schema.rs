@@ -100,6 +100,10 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openal: Option<GameInstaller>,
 
+    /// Optional Convergence package. Installation is always explicitly opted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub convergence: Option<ConvergenceEntry>,
+
     /// The latest **Linux** launcher build — an AppImage. Counterpart to
     /// [`Self::launcher`] (which stays the Windows exe): each platform's build
     /// reads only its own entry, so a Linux launcher is never offered a Windows
@@ -235,6 +239,32 @@ pub struct GameInstaller {
     pub sha256: Sha256Digest,
     /// Declared size in bytes; a download whose length differs is aborted.
     pub size_bytes: u64,
+}
+
+/// A Convergence ZIP, with separately pinned DLLs and approved pre-existing
+/// overlay hashes. All fields must come from a verified signed manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvergenceEntry {
+    /// Display version; not used for comparison.
+    pub version: String,
+    /// Untrusted download location; verify the archive against the signed digest.
+    pub url: String,
+    /// SHA-256 of the entire ZIP.
+    pub sha256: Sha256Digest,
+    /// Exact ZIP length in bytes.
+    pub size_bytes: u64,
+    /// SHA-256 of the root-level `version.dll` in the ZIP.
+    pub version_dll_sha256: Sha256Digest,
+    /// SHA-256 of the root-level `vivoxsdk_x64.dll` in the ZIP.
+    pub vivox_dll_sha256: Sha256Digest,
+    /// Signed hashes of original Vivox DLLs allowed to be backed up and restored.
+    /// An empty list disables installation rather than trusting local backup metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_original_vivox_sha256: Vec<Sha256Digest>,
+    /// Signed allowlist of older Convergence overlays that may already exist.
+    /// The current artifact digest above is also accepted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_version_dll_sha256: Vec<Sha256Digest>,
 }
 
 /// One update channel inside a [`Manifest`].

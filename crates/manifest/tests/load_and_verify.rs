@@ -115,6 +115,7 @@ fn sample_manifest(now: DateTime<Utc>) -> Manifest {
         game_installer: None,
         editor_installer: None,
         openal: None,
+        convergence: None,
         launcher_linux: None,
         editor_plugins: HashMap::new(),
         anticheat: HashMap::new(),
@@ -135,6 +136,80 @@ fn valid_manifest_round_trips() {
     let loaded = Manifest::load_and_verify(&json, &sig, &keys.trust, now, &current_launcher(), 0)
         .expect("manifest should verify");
     assert_eq!(loaded, manifest);
+}
+
+#[test]
+fn optional_convergence_entry_is_backward_compatible_and_round_trips() {
+    let now = Utc::now();
+    let mut manifest = sample_manifest(now);
+    let old_json = serde_json::to_vec(&manifest).unwrap();
+    assert!(serde_json::from_slice::<Manifest>(&old_json)
+        .unwrap()
+        .convergence
+        .is_none());
+
+    let digest = |last| Sha256Digest::from_hex(&format!("{}{}", "0".repeat(63), last)).unwrap();
+    manifest.convergence = Some(ncp_manifest::ConvergenceEntry {
+        version: "1.0.0".to_string(),
+        url: "https://example.test/convergence.zip".to_string(),
+        sha256: digest('1'),
+        size_bytes: 42,
+        version_dll_sha256: digest('2'),
+        vivox_dll_sha256: digest('3'),
+        approved_original_vivox_sha256: Vec::new(),
+        approved_version_dll_sha256: Vec::new(),
+    });
+    let json = serde_json::to_vec(&manifest).unwrap();
+    assert_eq!(serde_json::from_slice::<Manifest>(&json).unwrap(), manifest);
+}
+
+#[test]
+fn historical_evidence_authenticates_only_the_signed_restore_offer() {
+    let now = Utc::now();
+    let keys = fresh_keys();
+    let mut manifest = sample_manifest(now);
+    let digest = |last| Sha256Digest::from_hex(&format!("{}{}", "0".repeat(63), last)).unwrap();
+    let entry = ncp_manifest::ConvergenceEntry {
+        version: "1.0.0".to_string(),
+        url: "https://example.test/convergence.zip".to_string(),
+        sha256: digest('1'),
+        size_bytes: 42,
+        version_dll_sha256: digest('2'),
+        vivox_dll_sha256: digest('3'),
+        approved_original_vivox_sha256: Vec::new(),
+        approved_version_dll_sha256: Vec::new(),
+    };
+    manifest.convergence = Some(entry.clone());
+    let json = serde_json::to_vec(&manifest).unwrap();
+    let signatures = sign_blob(&json, &keys);
+    let evidence = ncp_manifest::ConvergenceInstallationEvidence::capture(
+        &json,
+        &signatures,
+        &keys.trust,
+        now,
+        &current_launcher(),
+        0,
+    )
+    .unwrap();
+    let encoded = evidence.to_bytes().unwrap();
+    let restored = ncp_manifest::ConvergenceInstallationEvidence::from_bytes(&encoded)
+        .unwrap()
+        .verify_for_restore(&keys.trust)
+        .unwrap();
+    assert_eq!(restored.entry_for_restore(), &entry);
+
+    let mut tampered = encoded;
+    let marker = b"example.test";
+    let offset = tampered
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    tampered[offset] = b'x';
+    let error = ncp_manifest::ConvergenceInstallationEvidence::from_bytes(&tampered)
+        .unwrap()
+        .verify_for_restore(&keys.trust)
+        .unwrap_err();
+    assert!(matches!(error, Error::SignatureInvalid));
 }
 
 #[test]

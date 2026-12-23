@@ -7,7 +7,7 @@
 //!
 //! # Verification flow
 //!
-//! [`Manifest::load_and_verify`] is the only entry point and follows
+//! [`Manifest::load_and_verify`] is the installation entry point and follows
 //! a strict signature-first order:
 //!
 //! 1. Decode the minisign `.minisig` blob.
@@ -20,6 +20,7 @@
 //!    minimum-launcher, replay-protection (`sequence >= min_sequence`),
 //!    and pak-filename-safety (no path traversal) invariants.
 
+pub mod convergence_evidence;
 mod error;
 mod schema;
 pub mod slh_dsa;
@@ -31,10 +32,14 @@ use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use tracing::debug;
 
+pub use crate::convergence_evidence::{
+    ConvergenceInstallationEvidence, ConvergenceRestoreEvidence, MAX_CONVERGENCE_EVIDENCE_BYTES,
+};
 pub use crate::error::{Error, Result};
 pub use crate::schema::{
-    Announcement, AnticheatEntry, Channel, EditorPluginEntry, GameInstaller, HexError,
-    LauncherEntry, Manifest, ManifestPak, PluginEntry, Sha256Digest, SUPPORTED_SCHEMA_VERSION,
+    Announcement, AnticheatEntry, Channel, ConvergenceEntry, EditorPluginEntry, GameInstaller,
+    HexError, LauncherEntry, Manifest, ManifestPak, PluginEntry, Sha256Digest,
+    SUPPORTED_SCHEMA_VERSION,
 };
 pub use crate::slh_dsa::SlhDsaPublicKey;
 
@@ -141,7 +146,9 @@ impl Manifest {
 /// signatures are refused), then the SLH-DSA one (see [`slh_dsa`]).
 ///
 /// The first step for every manifest kind: nothing may parse the bytes until
-/// this has returned `Ok`.
+/// this has returned `Ok`. Shared by every manifest kind (base, UT99,
+/// Convergence historical evidence); historical evidence cannot weaken the
+/// installation policy enforced by Manifest::load_and_verify.
 pub(crate) fn verify_signatures(
     json_bytes: &[u8],
     signatures: &ManifestSignatures,
