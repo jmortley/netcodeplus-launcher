@@ -1,4 +1,4 @@
-# UT4 Community Launcher
+# UT Community Launcher
 
 A small, source-available launcher for Unreal Tournament 4 community play — sign
 in, launch, find a game, keep your community content up to date. Built so the
@@ -12,7 +12,7 @@ on faith.
 > install (see [Security](#security)). Still to come: code-signing the released
 > `.exe` (SmartScreen/AV reputation) and the community-pak install path. Repo,
 > crate, and exe are still named `netcodeplus-launcher`; the app's display name
-> is "UT4 Community Launcher."
+> is "UT Community Launcher."
 >
 > *Not affiliated with Epic Games or the Unreal Tournament brand.*
 
@@ -47,6 +47,10 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   new build — and **warns you to update before playing** if your install is on an
   old build, since community servers require a matching version. See
   [Security](#security).
+- **UT99 too** *(Windows)* — the UT99 tab installs the original Unreal
+  Tournament with OldUnreal's current patch and PG's (PassionateGaming) maps,
+  packages and competitive settings, offers updates, and starts it. Your
+  settings are backed up before the launcher changes them.
 - **Server browser** — live hubs and matches grouped the way the in-game/site
   browser shows them, with one-click Join or Spectate.
 - **PUGs (pick-up games)** — join/leave queues across communities (Instagib
@@ -97,15 +101,17 @@ The whole point of the project. The trust model:
 
 - **Source-available.** Read what it does before you run it.
 - **No bundled secrets, no telemetry.** It talks to the UT4 master server,
-  ut4stats.com, the PUG bot, and GitHub (for signed update checks) — nothing
-  else, nothing in the background.
+  ut4stats.com, the PUG bot, GitHub (for signed update checks) and, once you
+  open the UT99 tab, PG's server and the UT99 download hosts. No analytics,
+  nothing tracked; [`PRIVACY.md`](PRIVACY.md) has the full list.
 - **Signed updates (the core design).** A single Ed25519 **public** key is
   compiled into the binary. Update manifests are signed **offline** with the
   matching private key, which lives on a hardware token and never touches a
   build server. Every downloaded artifact is checked against a SHA-256 in the
   signed manifest **before** it's installed; an `expires_at` bound and a
   monotonic sequence number block replay/downgrade. So even if a download host
-  is compromised, a swapped file is rejected.
+  is compromised, a swapped file is rejected. The UT99 tab works the same way
+  with its own manifest, signed by PG with PG's own keys.
 - **Your credentials stay yours.** Your password is never stored. The login
   refresh token lives in the **Windows Credential Manager** only — never in a
   config file, never synced to OneDrive. Each launch mints a short-lived
@@ -147,8 +153,8 @@ feature you're using needs it.
   and your **password is never stored** at all.
 - **What it talks to, and when.** The UT4 master server (sign-in + server
   browser), ut4stats.com (your stats + News), the PUG bot over HTTPS (only if
-  you've set a PUG token), and GitHub (update checks) — nothing else, nothing in
-  the background.
+  you've set a PUG token), GitHub (update checks), and PG's server plus the UT99
+  download hosts (only when you use the UT99 tab).
 - **No tracking.** Nothing is sold, shared, or aggregated; there is no server
   that receives usage data, and there are no third-party trackers.
 
