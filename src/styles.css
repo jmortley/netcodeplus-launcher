@@ -182,6 +182,9 @@ button:active {
   gap: 0.35rem;
   margin: 0.4rem 0 1rem;
 }
+.about-links .link-btn {
+  margin-left: 0;
+}
 .about h3 {
   margin: 1.1rem 0 0.3rem;
   font-size: 0.95rem;
@@ -899,7 +902,7 @@ body {
   align-items: center;
   gap: 9px;
 }
-.brand-ut4 {
+.brand-ut {
   font-size: 1.7rem;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -1273,6 +1276,57 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+
+/* UT99 card, above the grid; only in builds with the UT99 tab */
+/* Between the UT4 hero and the small cards: its own name at the tab's heading
+   size, and a button larger than theirs but smaller than PLAY. `.dash-card.`
+   because the shared card rules come later. */
+.dash-card.dash-ut99 {
+  margin-top: 16px;
+  padding: 20px 22px;
+  border-left: 4px solid var(--accent);
+}
+.dash-card.dash-ut99 h3 {
+  font-size: 1.45rem;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  color: var(--txt);
+  margin-bottom: 12px;
+}
+.dash-card.dash-ut99 h3 .grow span {
+  font-weight: 400;
+  color: var(--txt-dim);
+}
+.dash-card.dash-ut99 .card-link {
+  font-size: 0.9rem;
+  letter-spacing: normal;
+}
+.dash-ut99-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dash-ut99-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.dash-ut99-text strong {
+  display: block;
+  font-size: 1.1rem;
+  margin-bottom: 2px;
+}
+.dash-ut99-text span {
+  color: var(--txt-dim);
+  font-size: 0.95rem;
+}
+.dash-ut99 .btn {
+  justify-content: center;
+  margin: 0;
+  min-width: 9rem;
+  padding: 0.75rem 1.5rem;
+  font-size: 1.05rem;
 }
 
 /* card grid */

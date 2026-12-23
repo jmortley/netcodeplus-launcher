@@ -1590,9 +1590,10 @@ pub fn launcher_update_housekeeping(app: tauri::AppHandle) -> Result<Housekeepin
     state.installed_launcher_version = Some(current_version.to_string());
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())?;
 
-    // Keep the canonical "UT4 Community Launcher.lnk" pointed at the exe running
+    // Keep the canonical "UT Community Launcher.lnk" pointed at the exe running
     // now — overwriting that same file in place (never a second icon), and only
-    // if it already exists (a direct-exe user is left alone). This heals a
+    // if it already exists (a direct-exe user is left alone). One under the
+    // launcher's earlier name is renamed first. This heals a
     // shortcut left stale by the old versioned-sibling scheme; with the in-place
     // swap the target no longer moves, so it's an idempotent rewrite thereafter.
     let repoint = ncp_host::repoint_launcher_shortcut_if_present(&current_path);
@@ -1609,11 +1610,13 @@ pub fn launcher_update_housekeeping(app: tauri::AppHandle) -> Result<Housekeepin
     })
 }
 
-/// Create a Desktop shortcut ("UT4 Community Launcher.lnk") pointing at the
+/// Create a Desktop shortcut ("UT Community Launcher.lnk") pointing at the
 /// running launcher exe. Returns the shortcut path on success.
 #[tauri::command]
 pub fn create_launcher_shortcut() -> Result<String, String> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Renames one under the earlier name if it can, so no second icon is made.
+    let _ = ncp_host::repoint_launcher_shortcut_if_present(&current);
     let lnk = ncp_host::create_desktop_shortcut(&current, ncp_host::LAUNCHER_SHORTCUT_NAME)
         .map_err(|e| e.to_string())?;
     Ok(lnk.to_string_lossy().into_owned())

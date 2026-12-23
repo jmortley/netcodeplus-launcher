@@ -143,10 +143,25 @@ pub fn create_desktop_shortcut_with(
         .to_str()
         .ok_or_else(|| ShortcutError::NonUtf8Path(target.to_path_buf()))?;
     let desktop = dirs::desktop_dir().ok_or(ShortcutError::NoDesktop)?;
-    let lnk = desktop.join(format!("{name}.lnk"));
+    write_shortcut(
+        target_str,
+        &desktop.join(format!("{name}.lnk")),
+        arguments,
+        working_dir,
+    )
+}
+
+/// Write the `.lnk` itself, overwriting any existing one.
+#[cfg(windows)]
+fn write_shortcut(
+    target_str: &str,
+    lnk: &Path,
+    arguments: Option<&str>,
+    working_dir: Option<&Path>,
+) -> Result<PathBuf, ShortcutError> {
     let lnk_str = lnk
         .to_str()
-        .ok_or_else(|| ShortcutError::NonUtf8Path(lnk.clone()))?;
+        .ok_or_else(|| ShortcutError::NonUtf8Path(lnk.to_path_buf()))?;
     let mut sl =
         mslnk::ShellLink::new(target_str).map_err(|e| ShortcutError::Write(e.to_string()))?;
     if let Some(args) = arguments {
@@ -160,7 +175,7 @@ pub fn create_desktop_shortcut_with(
     }
     sl.create_lnk(lnk_str)
         .map_err(|e| ShortcutError::Write(e.to_string()))?;
-    Ok(lnk)
+    Ok(lnk.to_path_buf())
 }
 
 /// Non-Windows stub: there are no `.lnk` shortcuts to create.
@@ -178,12 +193,17 @@ pub fn create_desktop_shortcut_with(
 /// launcher manages — shared by the writer (the caller of
 /// [`create_desktop_shortcut`]) and the repoint below, so the two can't drift
 /// apart.
-pub const LAUNCHER_SHORTCUT_NAME: &str = "UT4 Community Launcher";
+pub const LAUNCHER_SHORTCUT_NAME: &str = "UT Community Launcher";
+
+/// What [`LAUNCHER_SHORTCUT_NAME`] was up to 1.9.2, before the launcher was
+/// renamed. Desktops still hold shortcuts with this name.
+#[cfg(windows)]
+const PREVIOUS_SHORTCUT_NAME: &str = "UT4 Community Launcher";
 
 /// Outcome of [`repoint_launcher_shortcut_if_present`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutRepoint {
-    /// No canonical `UT4 Community Launcher.lnk` on the Desktop — the user
+    /// No canonical `UT Community Launcher.lnk` on the Desktop — the user
     /// launches the exe directly (or named their shortcut differently), so
     /// there is nothing to touch and no icon is created.
     NoShortcut,
@@ -196,7 +216,7 @@ pub enum ShortcutRepoint {
     Failed,
 }
 
-/// Keep the canonical Desktop shortcut (`UT4 Community Launcher.lnk`) pointing at
+/// Keep the canonical Desktop shortcut (`UT Community Launcher.lnk`) pointing at
 /// the exe running now — but only if it already exists.
 ///
 /// Deliberately does NOT read the existing shortcut's target: the `.lnk` the
@@ -210,19 +230,40 @@ pub enum ShortcutRepoint {
 /// This heals a shortcut left stale by the old versioned-sibling update scheme
 /// (its target exe was deleted); with the in-place swap the target no longer
 /// moves, so future launches just rewrite the same path.
+///
+/// A shortcut under the launcher's previous name is renamed first, so it stays
+/// one icon. If it can't be renamed, or both names exist, each one found is
+/// pointed at the running exe and none is deleted.
 #[cfg(windows)]
 pub fn repoint_launcher_shortcut_if_present(current_exe: &Path) -> ShortcutRepoint {
     let Some(desktop) = dirs::desktop_dir() else {
         return ShortcutRepoint::NoShortcut;
     };
+    repoint_in(&desktop, current_exe)
+}
+
+/// [`repoint_launcher_shortcut_if_present`] for the given Desktop folder.
+#[cfg(windows)]
+fn repoint_in(desktop: &Path, current_exe: &Path) -> ShortcutRepoint {
     let lnk = desktop.join(format!("{LAUNCHER_SHORTCUT_NAME}.lnk"));
-    if !lnk.is_file() {
-        return ShortcutRepoint::NoShortcut;
+    let previous = desktop.join(format!("{PREVIOUS_SHORTCUT_NAME}.lnk"));
+    if previous.is_file() && !lnk.exists() {
+        // A failure leaves the old icon, which is repointed below; the next
+        // start tries again.
+        let _ = std::fs::rename(&previous, &lnk);
     }
-    match create_desktop_shortcut(current_exe, LAUNCHER_SHORTCUT_NAME) {
-        Ok(_) => ShortcutRepoint::Repointed,
-        Err(_) => ShortcutRepoint::Failed,
+    let mut outcome = ShortcutRepoint::NoShortcut;
+    for found in [lnk, previous].iter().filter(|p| p.is_file()) {
+        let written = current_exe
+            .to_str()
+            .filter(|_| current_exe.is_file())
+            .is_some_and(|target| write_shortcut(target, found, None, None).is_ok());
+        if !written {
+            return ShortcutRepoint::Failed;
+        }
+        outcome = ShortcutRepoint::Repointed;
     }
+    outcome
 }
 
 /// File name of the freedesktop `.desktop` entry the launcher manages on Linux
@@ -566,6 +607,78 @@ mod tests {
             &v("0.2.4"),
             None,
         ));
+    }
+
+    // ---------- Windows .lnk repoint -------------------------------------
+
+    /// A Desktop with an exe to point at and the given `.lnk` files.
+    #[cfg(windows)]
+    fn desktop_with(names: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("launcher.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        for name in names {
+            std::fs::write(dir.path().join(format!("{name}.lnk")), b"stale").unwrap();
+        }
+        (dir, exe)
+    }
+
+    /// The `.lnk` files in `dir`, sorted, and whether each was rewritten.
+    #[cfg(windows)]
+    fn shortcuts(dir: &Path) -> Vec<(String, bool)> {
+        let mut found: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "lnk"))
+            .map(|p| {
+                let rewritten = std::fs::read(&p).unwrap() != b"stale";
+                (
+                    p.file_stem().unwrap().to_string_lossy().into_owned(),
+                    rewritten,
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shortcut_under_the_previous_name_is_renamed_and_repointed() {
+        let (dir, exe) = desktop_with(&[PREVIOUS_SHORTCUT_NAME]);
+        assert_eq!(repoint_in(dir.path(), &exe), ShortcutRepoint::Repointed);
+        assert_eq!(
+            shortcuts(dir.path()),
+            [(LAUNCHER_SHORTCUT_NAME.to_string(), true)]
+        );
+        // The next start finds the same one icon.
+        assert_eq!(repoint_in(dir.path(), &exe), ShortcutRepoint::Repointed);
+        assert_eq!(shortcuts(dir.path()).len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn with_both_names_each_is_repointed_and_none_deleted() {
+        let (dir, exe) = desktop_with(&[PREVIOUS_SHORTCUT_NAME, LAUNCHER_SHORTCUT_NAME]);
+        assert_eq!(repoint_in(dir.path(), &exe), ShortcutRepoint::Repointed);
+        assert_eq!(
+            shortcuts(dir.path()),
+            [
+                (LAUNCHER_SHORTCUT_NAME.to_string(), true),
+                (PREVIOUS_SHORTCUT_NAME.to_string(), true)
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_a_shortcut_none_is_made() {
+        let (dir, exe) = desktop_with(&["Something else"]);
+        assert_eq!(repoint_in(dir.path(), &exe), ShortcutRepoint::NoShortcut);
+        assert_eq!(
+            shortcuts(dir.path()),
+            [("Something else".to_string(), false)]
+        );
     }
 
     // ---------- Linux .desktop repoint (pure logic) ---------------------

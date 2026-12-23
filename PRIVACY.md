@@ -1,10 +1,10 @@
 # Privacy
 
-The UT4 Community Launcher collects **no analytics and no telemetry**, has no
+The UT Community Launcher collects **no analytics and no telemetry**, has no
 ads or trackers, and never phones home in the background. It only talks to the
 network when a feature you used needs it (sign in, browse servers, view stats,
 join a PUG, check for updates). Update checks happen when you open the launcher
-and, in builds with the UT99 tab, when you open that tab. This document spells out exactly what is stored
+and, in builds with the UT99 tab (Windows), when you open that tab. This document spells out exactly what is stored
 on your machine and what is sent where — the launcher is source-available, so
 you can verify every claim here against the code.
 

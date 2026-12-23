@@ -8,7 +8,8 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { initUt99, renderUt99 } from "./ut99";
+import { initUt99, playUt99, renderUt99, ut99Installed } from "./ut99";
+import { topbarGame } from "./ut99-home";
 
 interface UtInstall {
   root: string;
@@ -134,7 +135,7 @@ interface LauncherUpdateResult {
 interface HousekeepingResult {
   old_launcher_path: string | null;
   current_version: string;
-  // True only when a desktop "UT4 Community Launcher.lnk" exists but points at a
+  // True only when a desktop "UT Community Launcher.lnk" exists but points at a
   // different (old) exe — drives the optional "Update desktop shortcut" button.
   shortcut_needs_update: boolean;
 }
@@ -1253,7 +1254,7 @@ function renderHome() {
   const greet = document.getElementById("dash-greeting");
   if (greet) {
     const name = state.ut4?.display_name ?? state.ut4?.username;
-    greet.textContent = name ? `Welcome back, ${name}` : "UT4 Community Launcher";
+    greet.textContent = name ? `Welcome back, ${name}` : "UT Community Launcher";
   }
   // The subtitle carries the signed-in player's UT4ID (the value they paste to
   // link Discord bots and stats sites) as a copyable chip. Signed out → a prompt.
@@ -1302,15 +1303,21 @@ function selectedPluginOutdated(): boolean {
 
 // Keep the always-visible top-bar quick-launch in sync with the hero: a plain
 // PLAY when current, an amber UPDATE when the selected install is outdated — so it
-// can't be a second way to launch into a version-gate kick.
+// can't be a second way to launch into a version-gate kick. Set to UT99 in
+// Settings, it always reads PLAY UT99.
 function renderTopbarPlay(): void {
   const btn = document.getElementById("topbar-play");
   if (!btn) return;
+  if (chosenTopbarGame() === "ut99") {
+    btn.classList.remove("topbar-update");
+    btn.innerHTML = `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>PLAY UT99`;
+    return;
+  }
   const outdated = selectedPluginOutdated();
   btn.classList.toggle("topbar-update", outdated);
   btn.innerHTML = outdated
-    ? `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 4l7 7h-4v9h-6v-9H5z" fill="currentColor" /></svg>UPDATE`
-    : `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>PLAY`;
+    ? `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M12 4l7 7h-4v9h-6v-9H5z" fill="currentColor" /></svg>UPDATE UT4`
+    : `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>PLAY UT4`;
 }
 
 // First NetcodePlus build with the -ncpaimtrain launch switch (and its `aimtrain`
@@ -1324,7 +1331,7 @@ function renderHomeHero() {
     homeHero.innerHTML = `
       <div class="play-hero">
         <div class="play-hero-overlay">
-          <div class="play-title">Unreal Tournament</div>
+          <div class="play-title">Unreal Tournament 4</div>
           <div class="play-sub warn">No UT4 install detected yet</div>
           <div class="hero-cta">
             <button id="pick-install" type="button" class="launch-primary">Locate my UT4 install →</button>
@@ -1362,7 +1369,7 @@ function renderHomeHero() {
   homeHero.innerHTML = `
     <div class="play-hero">
       <div class="play-hero-overlay">
-        <div class="play-title">Unreal Tournament</div>
+        <div class="play-title">Unreal Tournament 4</div>
         <div class="play-sub">${netcodeplusBadge(di.netcodeplus, di.install.root, pluginOutdated, pluginAvail)}</div>
         <div class="hero-cta">
           ${primaryBtn}
@@ -3905,7 +3912,7 @@ async function handleConnectUri(raw: string): Promise<void> {
   switchView("community");
 
   const ok = await confirm(`${spectate ? "Spectate" : "Connect to"} ${server}?`, {
-    title: "UT4 Community Launcher",
+    title: "UT Community Launcher",
     kind: "warning",
   });
   if (!ok) return;
@@ -7010,7 +7017,7 @@ async function renderLauncherCleanup(): Promise<void> {
     panel.innerHTML = "";
     return;
   }
-  // Only offer to fix the shortcut when a stale "UT4 Community Launcher.lnk"
+  // Only offer to fix the shortcut when a stale "UT Community Launcher.lnk"
   // actually points at the old exe — not for users who launch the exe directly.
   const shortcutBtn = st.shortcut_needs_update
     ? `<button id="cleanup-shortcut" type="button">Update desktop shortcut</button>`
@@ -7435,9 +7442,30 @@ function renderTopbarAuth(): void {
   }
 }
 
+// Which game the top-bar Play button starts (Settings). Kept in localStorage
+// like the theme; offered only while UT99 is installed.
+const TOPBAR_GAME_KEY = "ncp-topbar-game";
+
+function chosenTopbarGame(): "ut4" | "ut99" {
+  return topbarGame(ut99Installed(), localStorage.getItem(TOPBAR_GAME_KEY));
+}
+
+function renderTopbarGameSetting(): void {
+  const panel = document.getElementById("topbar-game-setting");
+  if (panel) panel.hidden = !ut99Installed();
+  const sel = document.getElementById("topbar-game") as HTMLSelectElement | null;
+  if (sel) sel.value = chosenTopbarGame();
+  renderTopbarPlay();
+}
+document.getElementById("topbar-game")?.addEventListener("change", (ev) => {
+  localStorage.setItem(TOPBAR_GAME_KEY, (ev.target as HTMLSelectElement).value);
+  renderTopbarPlay();
+});
+
 // Top-bar PLAY: jump to Home (where launch status + admin warnings render) and
 // launch with the current settings. With no install yet, Home shows onboarding.
 document.getElementById("topbar-play")?.addEventListener("click", () => {
+  if (chosenTopbarGame() === "ut99") return void playUt99();
   switchView("home");
   // Outdated → run the update (same as the hero's UPDATE), never launch into a
   // version-gate kick. Checked at click time so it's right even mid-render.
@@ -7918,5 +7946,5 @@ function wireOnboardingReset(): void {
 
 void showVersion();
 void loadAll();
-void initUt99();
+void initUt99({ openTab: () => switchView("ut99"), installedChanged: renderTopbarGameSetting });
 wireOnboardingReset();
