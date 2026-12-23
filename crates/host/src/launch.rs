@@ -15,7 +15,8 @@
 //! `#[allow(unsafe_code)]` — the workspace default stays
 //! `unsafe_code = "deny"`. The launch is otherwise fire-and-forget: we use
 //! the child handle only to set affinity, then drop it (the game keeps
-//! running after the launcher exits).
+//! running after the launcher exits). [`launch_owned`] instead retains the
+//! direct Windows child handle for callers that need process lifetime tracking.
 
 use std::path::{Path, PathBuf};
 
@@ -243,6 +244,195 @@ pub fn launch(
     _linux: Option<&LinuxLaunchSettings>,
     env: &[(String, String)],
 ) -> std::io::Result<()> {
+    let child = spawn_windows(exe, args, opts, env)?;
+    if let Some(mask) = opts.affinity_mask {
+        set_process_affinity(&child, mask)?;
+    }
+    Ok(())
+}
+
+/// Errors launching a tracked process. If affinity fails after spawn, the
+/// caller still owns the live child and can decide whether to wait or stop it.
+#[derive(Debug, thiserror::Error)]
+pub enum OwnedLaunchError {
+    /// Nothing was spawned, including when the launcher is elevated.
+    #[error("could not start an unelevated tracked game: {0}")]
+    BeforeSpawn(#[source] std::io::Error),
+    /// The child started, but its requested CPU affinity could not be applied.
+    #[error("the game started but its affinity could not be applied: {source}")]
+    Affinity {
+        /// The affinity error.
+        #[source]
+        source: std::io::Error,
+        /// The actual spawned process; dropping this does not terminate it.
+        child: std::process::Child,
+    },
+}
+
+/// Launch directly and retain ownership of the exact spawned process.
+///
+/// On Windows, fails before spawning if the calling process is elevated or its
+/// elevation cannot be determined. The game inherits the launcher's process
+/// token; no UAC or elevation helper is used. A handle remains tied to this
+/// process even if its PID is reused. Dropping it does not kill the game, and
+/// this function does not transfer it to another process. The caller must pass
+/// an absolute `.exe` path to the actual game, not a bootstrapper: a
+/// self-relaunching executable or child process tree is not tracked.
+///
+/// Only direct Windows launches are supported: Wine and wrapper launchers can
+/// outlive or exit before the actual game, so non-Windows fails before spawn.
+///
+/// # Errors
+/// Returns [`OwnedLaunchError::BeforeSpawn`] when the token check or spawn
+/// fails. [`OwnedLaunchError::Affinity`] retains the child if affinity fails.
+#[cfg(windows)]
+pub fn launch_owned(
+    exe: &Path,
+    args: &[String],
+    opts: &LaunchOptions,
+    env: &[(String, String)],
+) -> Result<std::process::Child, OwnedLaunchError> {
+    if !exe.is_absolute()
+        || !exe
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(OwnedLaunchError::BeforeSpawn(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "tracked launch requires an absolute game executable path",
+        )));
+    }
+    ensure_unelevated().map_err(OwnedLaunchError::BeforeSpawn)?;
+    launch_owned_impl(exe, args, opts, env, false)
+}
+
+/// Start a direct child with the caller's existing token and retain its handle.
+/// Unlike `launch_owned`, this also permits an already-elevated caller; it does
+/// not request elevation or change tokens. Callers must identify the actual game
+/// executable rather than a wrapper. The child's stdout is suppressed so it
+/// cannot interfere with the coordinator's acknowledgment pipe.
+#[cfg(windows)]
+pub fn launch_owned_inherit_token(
+    exe: &Path,
+    args: &[String],
+    opts: &LaunchOptions,
+    env: &[(String, String)],
+) -> Result<std::process::Child, OwnedLaunchError> {
+    launch_owned_impl(exe, args, opts, env, true)
+}
+
+#[cfg(windows)]
+fn launch_owned_impl(
+    exe: &Path,
+    args: &[String],
+    opts: &LaunchOptions,
+    env: &[(String, String)],
+    isolate_stdout: bool,
+) -> Result<std::process::Child, OwnedLaunchError> {
+    if !exe.is_absolute()
+        || !exe
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(OwnedLaunchError::BeforeSpawn(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "tracked launch requires an absolute game executable path",
+        )));
+    }
+    let child = spawn_windows_impl(exe, args, opts, env, isolate_stdout)
+        .map_err(OwnedLaunchError::BeforeSpawn)?;
+    if let Some(mask) = opts.affinity_mask {
+        if let Err(source) = set_process_affinity(&child, mask) {
+            return Err(OwnedLaunchError::Affinity { source, child });
+        }
+    }
+    Ok(child)
+}
+
+/// Unsupported on non-Windows because the spawned Wine/wrapper process is not
+/// necessarily the actual game process.
+#[cfg(not(windows))]
+pub fn launch_owned(
+    _exe: &Path,
+    _args: &[String],
+    _opts: &LaunchOptions,
+    _env: &[(String, String)],
+) -> Result<std::process::Child, OwnedLaunchError> {
+    Err(OwnedLaunchError::BeforeSpawn(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "tracked direct game launch is only supported on Windows",
+    )))
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn ensure_unelevated() -> std::io::Result<()> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the pseudo process handle is valid, and raw points to writable storage.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: OpenProcessToken returned a new owned handle on success.
+    let token = unsafe { OwnedHandle::from_raw_handle(raw.cast()) };
+    use std::os::windows::io::AsRawHandle;
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut size = 0;
+    // SAFETY: token is live and both output pointers refer to correctly sized storage.
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle().cast(),
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    if size != std::mem::size_of::<TOKEN_ELEVATION>() as u32 {
+        return Err(std::io::Error::other(
+            "unexpected process elevation response",
+        ));
+    }
+    reject_elevated(elevation.TokenIsElevated != 0)
+}
+
+#[cfg(windows)]
+fn reject_elevated(elevated: bool) -> std::io::Result<()> {
+    if elevated {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "tracked game launch requires an unelevated launcher",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn spawn_windows(
+    exe: &Path,
+    args: &[String],
+    opts: &LaunchOptions,
+    env: &[(String, String)],
+) -> std::io::Result<std::process::Child> {
+    spawn_windows_impl(exe, args, opts, env, false)
+}
+
+#[cfg(windows)]
+fn spawn_windows_impl(
+    exe: &Path,
+    args: &[String],
+    opts: &LaunchOptions,
+    env: &[(String, String)],
+    isolate_stdout: bool,
+) -> std::io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
@@ -261,6 +451,9 @@ pub fn launch(
         .args(args)
         .envs(env.iter().map(|(k, v)| (k, v)))
         .current_dir(cwd);
+    if isolate_stdout {
+        command.stdout(std::process::Stdio::null());
+    }
     match opts.priority {
         Priority::High => {
             command.creation_flags(HIGH_PRIORITY_CLASS);
@@ -270,11 +463,7 @@ pub fn launch(
         }
         Priority::Normal => {}
     }
-    let child = command.spawn()?;
-    if let Some(mask) = opts.affinity_mask {
-        set_process_affinity(&child, mask)?;
-    }
-    Ok(())
+    command.spawn()
 }
 
 /// Pin a freshly spawned child process to the given CPU affinity mask.
