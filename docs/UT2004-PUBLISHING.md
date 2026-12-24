@@ -36,6 +36,11 @@ A preset's ini holds **only what it should change**, under the usual
 all of them. The launcher refuses a manifest whose presets touch names,
 passwords, key binds, or lines that make the game load other code.
 
+Leave out what suits one player or one monitor too: the refresh rate, the
+adapter, the resolution, brightness, sensitivity. A preset is applied to
+everyone, and a value like `DesiredRefreshRate=60` would hold a fast monitor
+at 60 Hz. A test checks this for the built-in manifest.
+
 `config.json`:
 
 ```json

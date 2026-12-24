@@ -814,6 +814,24 @@ mod tests {
         }
     }
 
+    /// A preset is for everyone, so it leaves alone what suits one player or
+    /// monitor: the refresh rate, the adapter, the resolution. Full screen is
+    /// the one such value it sets, on purpose.
+    #[test]
+    fn the_built_in_presets_leave_personal_values_alone() {
+        for preset in built_in().unwrap().presets {
+            for s in &preset.settings {
+                assert!(
+                    s.key == "StartupFullscreen" || !settings::is_personal(&s.key),
+                    "{}: [{}] {}",
+                    preset.id,
+                    s.section,
+                    s.key
+                );
+            }
+        }
+    }
+
     /// Both keys or neither, and valid ones: a build with one key would
     /// silently never check for updates.
     #[test]

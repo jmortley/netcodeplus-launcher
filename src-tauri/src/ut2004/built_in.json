@@ -18,7 +18,7 @@
     {
       "id": "competitive-tam",
       "name": "Competitive TAM",
-      "description": "The community's competitive ini: full screen, its Direct3D 9 render settings, detail, sound and network settings, with no vsync, decals, coronas, dynamic lights, weather, mouse smoothing or weapon bob. Your name, binds, sensitivity, FOV, resolution, frame rate limits, brightness and volumes stay as they are.",
+      "description": "The community's competitive ini: full screen, its Direct3D 9 render settings, detail, sound and network settings, with no vsync, decals, coronas, dynamic lights, weather, mouse smoothing or weapon bob. Your name, binds, sensitivity, FOV, resolution, refresh rate, frame rate limits, brightness and volumes stay as they are.",
       "settings": [
         {
           "file": "UT2004.ini",
@@ -87,14 +87,6 @@
         {
           "file": "UT2004.ini",
           "section": "D3D9Drv.D3D9RenderDevice",
-          "key": "AdapterNumber",
-          "values": [
-            "-1"
-          ]
-        },
-        {
-          "file": "UT2004.ini",
-          "section": "D3D9Drv.D3D9RenderDevice",
           "key": "ReduceMouseLag",
           "values": [
             "False"
@@ -130,14 +122,6 @@
           "key": "UseCubemaps",
           "values": [
             "True"
-          ]
-        },
-        {
-          "file": "UT2004.ini",
-          "section": "D3D9Drv.D3D9RenderDevice",
-          "key": "DesiredRefreshRate",
-          "values": [
-            "60"
           ]
         },
         {
@@ -232,14 +216,6 @@
           "file": "UT2004.ini",
           "section": "D3D9Drv.D3D9RenderDevice",
           "key": "CheckForOverflow",
-          "values": [
-            "False"
-          ]
-        },
-        {
-          "file": "UT2004.ini",
-          "section": "D3D9Drv.D3D9RenderDevice",
-          "key": "OverrideDesktopRefreshRate",
           "values": [
             "False"
           ]

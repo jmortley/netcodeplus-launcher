@@ -207,8 +207,10 @@ const IMPORT_SECTIONS: &[(IniFile, &str)] = &[
 /// scoreboards live there.
 const IMPORT_MODS: &[&str] = &["3spn", "ws3spn", "utcomp"];
 
-/// Keys that suit one player or monitor: left out unless asked for.
-fn is_personal(key: &str) -> bool {
+/// Keys that suit one player or monitor: an import leaves them out unless
+/// asked for, and a preset, which is for everyone, should not set them.
+#[must_use]
+pub fn is_personal(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     [
         "sensitivity",
