@@ -56,19 +56,15 @@ impl Client {
         Self::with_config(ClientConfig::default())
     }
 
-    /// Build an HTTPS-only client that refuses redirects for credential requests.
+    /// HTTPS-only, non-redirecting client for one-shot credentials.
     ///
     /// # Errors
     /// Returns [`NetError::Http`] if the client cannot be constructed.
     pub fn credential_client() -> Result<Self> {
-        let config = ClientConfig {
-            request_timeout: Duration::from_secs(30),
-            ..ClientConfig::default()
-        };
         let inner = reqwest::Client::builder()
-            .user_agent(config.user_agent)
-            .timeout(config.request_timeout)
-            .connect_timeout(config.connect_timeout)
+            .user_agent(default_user_agent())
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
             .use_preconfigured_tls(crate::tls::client_config())
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())

@@ -11,17 +11,17 @@ mod commands;
 mod convergence;
 mod editor_commands;
 mod elevated;
-mod game_launch_worker;
 mod gaming_mode;
 mod installer;
 mod presence;
 mod servers;
-mod session_lock;
 mod trust_root;
 mod updates;
 #[cfg(feature = "ut99")]
 mod ut99;
-mod voice_worker;
+#[cfg(windows)]
+mod voice_launch;
+mod voice_session;
 mod webview2;
 
 /// Whether this build carries the UT99 tab, so the front end can decide whether
@@ -41,8 +41,8 @@ pub use convergence::run_elevated_dev_install;
 #[cfg(debug_assertions)]
 pub use convergence::run_elevated_dev_restore;
 pub use elevated::{run_elevated_install, run_elevated_install_openal, run_elevated_install_ut4ac};
-pub use game_launch_worker::run_game_launch_worker;
-pub use voice_worker::run_voice_launch_worker;
+#[cfg(windows)]
+pub use voice_session::run_cleanup_worker as run_voice_cleanup_worker;
 
 /// If we were relaunched by the verified self-update
 /// ([`crate::updates::download_and_apply_launcher_update`]), the previous
@@ -330,8 +330,10 @@ pub fn run() {
             commands::check_install,
             commands::affinity_presets,
             commands::launch_game,
-            commands::launch_game_with_voice,
-            commands::voice_launch_status,
+            #[cfg(windows)]
+            voice_launch::launch_game_with_voice,
+            #[cfg(windows)]
+            voice_launch::finish_voice_window_action,
             commands::game_requires_admin,
             commands::clear_game_requires_admin,
             commands::repair_client_caches,
@@ -355,6 +357,7 @@ pub fn run() {
             commands::ut4stats_search,
             commands::ut4stats_summary,
             commands::ut4stats_trends,
+            commands::ut4stats_wrapped,
             commands::launcher_news,
             commands::list_servers,
             servers::list_servers_with_recent,

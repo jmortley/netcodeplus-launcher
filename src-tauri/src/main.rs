@@ -13,19 +13,9 @@ fn main() {
     // trusting any argument from the lower-integrity caller. See
     // `elevated::run_elevated_install`.
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--game-launch-worker") {
-        std::process::exit(if args.len() == 2 {
-            netcodeplus_launcher_lib::run_game_launch_worker()
-        } else {
-            2
-        });
-    }
-    if args.iter().any(|a| a == "--voice-launch-worker") {
-        std::process::exit(if args.len() == 2 {
-            netcodeplus_launcher_lib::run_voice_launch_worker()
-        } else {
-            2
-        });
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--voice-cleanup-worker") {
+        std::process::exit(netcodeplus_launcher_lib::run_voice_cleanup_worker(&args));
     }
     if args.iter().any(|a| a == "--elevated-install") {
         std::process::exit(netcodeplus_launcher_lib::run_elevated_install(&args));

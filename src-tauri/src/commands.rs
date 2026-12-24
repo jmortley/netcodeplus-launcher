@@ -4,7 +4,6 @@
 //! the workspace crates to the webview. Errors are stringified at the
 //! boundary because the webview only handles Display-formatted messages.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ncp_host::{
@@ -118,23 +117,14 @@ pub fn launch_game(
             sanitized_path.to_string_lossy().into_owned(),
         ));
     }
-    #[cfg(windows)]
-    let coordinated =
-        crate::game_launch_worker::launch_if_supported(Path::new(&executable), &args, &opts, &env);
-    #[cfg(not(windows))]
-    let coordinated: Option<Result<(), String>> = None;
-    if let Some(result) = coordinated {
-        result?;
-    } else {
-        ncp_host::launch(
-            Path::new(&executable),
-            &args,
-            &opts,
-            linux_launch.as_ref(),
-            &env,
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    ncp_host::launch(
+        Path::new(&executable),
+        &args,
+        &opts,
+        linux_launch.as_ref(),
+        &env,
+    )
+    .map_err(|e| e.to_string())?;
 
     // Linux gaming mode (opt-in): spawn the detached watchdog that keeps the
     // game window fullscreen+focused and hides the GNOME dock while playing.
@@ -162,376 +152,6 @@ pub fn launch_game(
         _ => {} // "none" / unknown — leave the launcher open.
     }
     Ok(())
-}
-
-/// Result of a voice-worker handoff. An uncertain result must never be retried
-/// blindly: the worker may already have launched the game.
-#[derive(serde::Serialize)]
-pub struct VoiceLaunchOutcome {
-    outcome: &'static str,
-    status_file: Option<String>,
-    affinity_warning: bool,
-    message: Option<&'static str>,
-    reason: Option<&'static str>,
-}
-
-/// Opt-in launch bridge for the optional Convergence voice addon. The frontend
-/// never supplies voice credentials; they are derived from the launcher's
-/// current authenticated UT4 session below.
-#[tauri::command]
-pub async fn launch_game_with_voice(
-    app: tauri::AppHandle,
-    executable: String,
-    args: Vec<String>,
-    priority: String,
-    affinity_mask_hex: Option<String>,
-    window_action: String,
-    voice_opt_in: bool,
-) -> Result<VoiceLaunchOutcome, String> {
-    if !voice_opt_in {
-        return Err("voice launch requires explicit opt-in".into());
-    }
-    let state = ncp_host::state::read(&state_path(&app)?)
-        .map_err(|_| "could not read the Convergence voice preference")?
-        .unwrap_or_default();
-    if !state.convergence_voice_enabled {
-        return Err("Convergence voice is not enabled for this user".into());
-    }
-    crate::voice_worker::ensure_worker_unelevated()
-        .map_err(|_| "voice launch requires an unelevated Windows launcher")?;
-    #[cfg(not(windows))]
-    {
-        let _ = (
-            app,
-            executable,
-            args,
-            priority,
-            affinity_mask_hex,
-            window_action,
-        );
-        Err("voice launch is only supported on Windows".into())
-    }
-    #[cfg(windows)]
-    {
-        launch_game_with_voice_windows(
-            app,
-            executable,
-            args,
-            priority,
-            affinity_mask_hex,
-            window_action,
-        )
-        .await
-    }
-}
-
-#[cfg(windows)]
-async fn launch_game_with_voice_windows(
-    app: tauri::AppHandle,
-    executable: String,
-    args: Vec<String>,
-    priority: String,
-    affinity_mask_hex: Option<String>,
-    window_action: String,
-) -> Result<VoiceLaunchOutcome, String> {
-    crate::voice_worker::validate_args(&args, "")
-        .map_err(|_| "invalid or authentication-bearing game launch arguments")?;
-    let affinity_mask = match affinity_mask_hex {
-        Some(mask) => ncp_host::parse_mask_hex(&mask).map_err(|_| "invalid affinity mask")?,
-        None => None,
-    };
-    let options = LaunchOptions {
-        priority: ncp_host::priority_from_label(&priority),
-        affinity_mask,
-    };
-    let state_path = state_path(&app)?;
-    let state = ncp_host::state::read(&state_path)
-        .map_err(|_| "could not read launcher launch preferences")?
-        .unwrap_or_default();
-    let selected = PathBuf::from(executable);
-    if !selected.is_absolute() {
-        return Err("voice launch requires an absolute game executable path".into());
-    }
-    let executable = tokio::task::spawn_blocking(move || {
-        let selected = selected
-            .canonicalize()
-            .map_err(|_| "could not resolve game executable")?;
-        let install = ncp_host::check_install(&selected, PathBuf::new())
-            .ok_or("selected executable is not in a valid UT4 install")?;
-        let installed = install
-            .executable
-            .canonicalize()
-            .map_err(|_| "could not resolve game executable")?;
-        if installed != selected || selected.ancestors().nth(4) != Some(install.root.as_path()) {
-            return Err("selected executable does not match the direct UT4 shipping client");
-        }
-        Ok(selected)
-    })
-    .await
-    .map_err(|_| "could not validate the selected game executable")??;
-    let root = executable
-        .ancestors()
-        .nth(4)
-        .ok_or("invalid game install")?
-        .to_path_buf();
-
-    // Both signatures and the replay policy are checked by fetch_verify. The
-    // worker receives the exact signed bytes, never a frontend-provided entry.
-    let (manifest, _, json, signatures) = crate::updates::fetch_verify(&app).await?;
-    #[cfg(debug_assertions)]
-    let dev_preview = crate::convergence::dev_preview_entry();
-    #[cfg(not(debug_assertions))]
-    let dev_preview: Option<ncp_manifest::ConvergenceEntry> = None;
-    let entry = dev_preview
-        .clone()
-        .or(manifest.convergence)
-        .ok_or("no current signed Convergence offer is available")?;
-    let sequence = manifest.sequence;
-    let expires_at = manifest.expires_at;
-    let state_to_check = state_path.clone();
-    let root_to_check = root.clone();
-    tokio::task::spawn_blocking(move || {
-        let guard =
-            ncp_host::game_folder_lock::acquire(&root_to_check, std::time::Duration::from_secs(2))
-                .map_err(|_| "could not acquire the game-folder lock")?;
-        if !ncp_host::plugin_supports_env_auth(guard.canonical_root()) {
-            return Err("the installed plugin does not support secure environment authentication");
-        }
-        let installed = if dev_preview.is_some() {
-            ncp_host::convergence_install::installed(guard.canonical_root(), &entry)
-        } else {
-            ncp_host::convergence_install::installed_current_with_evidence(
-                guard.canonical_root(),
-                &entry,
-                &crate::trust_root::trust_root(),
-            )
-        };
-        if !matches!(installed, Ok(true)) {
-            return Err("the selected install does not match the current signed Convergence offer");
-        }
-        let current = ncp_host::state::read(&state_to_check)
-            .map_err(|_| "could not read the manifest replay floor")?
-            .ok_or("manifest replay floor is unavailable")?;
-        if !crate::voice_worker::still_current(
-            sequence,
-            expires_at,
-            current.highest_manifest_sequence,
-            chrono::Utc::now(),
-        ) {
-            return Err("the signed Convergence offer is stale");
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|_| "could not verify the selected game install")??;
-
-    // The guarded auth path redeems a separate enrollment code and mints a
-    // fresh, distinct game code; neither is returned to the webview.
-    let auth = crate::auth::ut4_prepare_voice_launch(app.clone())
-        .await
-        .map_err(|e| {
-            if e == "RELOGIN_REQUIRED" || e.contains("Sign in again") {
-                "RELOGIN_REQUIRED"
-            } else {
-                "voice enrollment or game authentication failed"
-            }
-        })?;
-    let session_id = auth
-        .voice_session_id
-        .ok_or("voice enrollment did not return a renewal session")?;
-    let expires_at = auth
-        .voice_expires_at
-        .ok_or("voice enrollment did not return a ticket expiry")?;
-    let signed_manifest = crate::voice_worker::SignedLaunchManifest {
-        json,
-        minisig: signatures.minisig,
-        slh_dsa: signatures.slh_dsa,
-    };
-    let result = tokio::task::spawn_blocking(move || {
-        let request = crate::voice_worker::VoiceLaunchRequest::new(
-            state_path,
-            executable,
-            args,
-            auth.username,
-            auth.exchange_code,
-            auth.account_id,
-            session_id,
-            expires_at,
-            options,
-            state.launch_windowed,
-            state.launch_dx12,
-            signed_manifest,
-        );
-        crate::voice_worker::start(request)
-    })
-    .await;
-    let result = match result {
-        Ok(result) => result,
-        Err(_) => {
-            return Ok(VoiceLaunchOutcome {
-                outcome: "uncertain",
-                status_file: None,
-                affinity_warning: false,
-                message: Some("worker startup task failed; game may have started; do not retry"),
-                reason: None,
-            })
-        }
-    };
-    let filename = |path: &Path| -> Option<String> {
-        let name = path.file_name()?.to_str()?;
-        valid_voice_status_filename(name).then(|| name.to_owned())
-    };
-    let outcome = match result {
-        Ok(started) => VoiceLaunchOutcome {
-            outcome: "started",
-            status_file: filename(&started.status_path),
-            affinity_warning: started.affinity_warning,
-            message: None,
-            reason: None,
-        },
-        Err(crate::voice_worker::StartError::BeforeSpawn(reason)) => return Err(reason.into()),
-        Err(crate::voice_worker::StartError::Failed {
-            status_path,
-            reason,
-        }) => VoiceLaunchOutcome {
-            outcome: "failed",
-            status_file: filename(&status_path),
-            affinity_warning: false,
-            message: Some(reason),
-            reason: None,
-        },
-        Err(crate::voice_worker::StartError::Uncertain {
-            status_path,
-            reason,
-        }) => VoiceLaunchOutcome {
-            outcome: "uncertain",
-            status_file: filename(&status_path),
-            affinity_warning: false,
-            message: Some("game may have started; do not retry; inspect worker status"),
-            reason: Some(reason),
-        },
-    };
-    if outcome.outcome == "started" {
-        match window_action.as_str() {
-            "close" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    app.exit(0);
-                });
-            }
-            "minimize" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.minimize();
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(outcome)
-}
-
-const VOICE_STATUS_LIMIT: u64 = 16 * 1024;
-
-#[derive(serde::Serialize)]
-pub struct VoiceWorkerStatus {
-    status_file: String,
-    state: Option<String>,
-    events: Vec<String>,
-}
-
-/// Read only a bounded status stream created by the voice worker in app state.
-#[cfg(windows)]
-#[tauri::command]
-pub fn voice_launch_status(
-    app: tauri::AppHandle,
-    status_file: String,
-) -> Result<VoiceWorkerStatus, String> {
-    if !valid_voice_status_filename(&status_file) {
-        return Err("invalid voice worker status filename".into());
-    }
-    let directory = state_path(&app)?
-        .parent()
-        .ok_or("invalid app state directory")?
-        .to_path_buf();
-    let path = directory.join(&status_file);
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
-            .open(&path)
-            .map_err(|_| "voice worker status is unavailable")?;
-        let metadata = file
-            .metadata()
-            .map_err(|_| "voice worker status is unavailable")?;
-        if !metadata.is_file() || metadata.file_attributes() & 0x0400 != 0 {
-            return Err("voice worker status is not a regular file".into());
-        }
-        file
-    };
-    let metadata = file
-        .metadata()
-        .map_err(|_| "voice worker status is unavailable")?;
-    if !metadata.is_file() || metadata.len() > VOICE_STATUS_LIMIT {
-        return Err("voice worker status exceeds the allowed size".into());
-    }
-    let mut bytes = Vec::new();
-    file.take(VOICE_STATUS_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "could not read voice worker status")?;
-    if bytes.len() as u64 > VOICE_STATUS_LIMIT {
-        return Err("voice worker status exceeds the allowed size".into());
-    }
-    let (state, events) = parse_voice_status(&bytes)?;
-    Ok(VoiceWorkerStatus {
-        status_file,
-        state,
-        events,
-    })
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-pub fn voice_launch_status(
-    _app: tauri::AppHandle,
-    _status_file: String,
-) -> Result<VoiceWorkerStatus, String> {
-    Err("voice worker status is only supported on Windows".into())
-}
-
-fn parse_voice_status(bytes: &[u8]) -> Result<(Option<String>, Vec<String>), String> {
-    let state = crate::voice_worker::latest_status(bytes)
-        .map_err(|_| "voice worker status is invalid")?
-        .map(str::to_owned);
-    // latest_status validated every complete record. Preserve earlier failures
-    // even if the worker later records a recovery or game exit.
-    let events = bytes
-        .split_inclusive(|b| *b == b'\n')
-        .filter(|record| record.ends_with(b"\n"))
-        .map(|record| String::from_utf8_lossy(&record[..record.len() - 1]).into_owned())
-        .collect();
-    Ok((state, events))
-}
-
-fn valid_voice_status_filename(name: &str) -> bool {
-    let Some(stem) = name
-        .strip_prefix("voice-worker-")
-        .and_then(|s| s.strip_suffix(".status"))
-    else {
-        return false;
-    };
-    let Some((pid, serial)) = stem.split_once('-') else {
-        return false;
-    };
-    !pid.is_empty()
-        && !serial.is_empty()
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && serial.bytes().all(|byte| byte.is_ascii_digit())
-        && stem.matches('-').count() == 1
-        && pid.parse::<u32>().is_ok_and(|value| value != 0)
-        && serial.parse::<u64>().is_ok()
 }
 
 /// Marker prefix on the error string [`shadow_gate`] returns when launch must
@@ -954,8 +574,8 @@ pub fn set_launch_dx12(app: tauri::AppHandle, enabled: bool) -> Result<(), Strin
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
-/// Persist the current user's explicit opt-in to launch through the optional
-/// Convergence voice addon. Installation state is checked again at launch.
+/// Persist the legacy Convergence voice preference. Voice enrollment is
+/// currently unavailable; an enabled preference triggers a launch warning.
 #[tauri::command]
 pub fn set_convergence_voice_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     let path = state_path(&app)?;
@@ -1133,6 +753,47 @@ pub async fn ut4stats_trends(playerid: String, mode: String) -> Result<String, S
         "{UT4STATS_BASE}/api/player_trends/{playerid}/?mode={}",
         encode_q(mode.trim())
     );
+    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
+    ncp_net::fetch_text(&client, &url, UT4STATS_MAX)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// URL of a year-in-review recap on ut4stats.com: one player's
+/// (`/api/player_wrapped/<id>/`) or, with no id, the whole site's
+/// (`/api/community_wrapped/`). The id comes from the webview, so it is held
+/// to the 32-hex account-id shape before it goes anywhere near a URL path.
+fn wrapped_url(playerid: Option<&str>, year: Option<u32>) -> Result<String, String> {
+    let mut url = match playerid {
+        Some(raw) => {
+            let id = raw.trim().to_ascii_lowercase();
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("not a player id".to_string());
+            }
+            format!("{UT4STATS_BASE}/api/player_wrapped/{id}/")
+        }
+        None => format!("{UT4STATS_BASE}/api/community_wrapped/"),
+    };
+    if let Some(year) = year {
+        if !(2000..=2100).contains(&year) {
+            return Err("not a year".to_string());
+        }
+        url.push_str("?year=");
+        url.push_str(&year.to_string());
+    }
+    Ok(url)
+}
+
+/// Fetch a year-in-review recap from ut4stats.com's public endpoints: the
+/// player's when `playerid` is given, the community's otherwise; `year` of
+/// `None` means the newest year the site has. Returns the raw JSON. A year
+/// or player with no recap still answers 200 (`{"available": false}`).
+#[tauri::command]
+pub async fn ut4stats_wrapped(
+    playerid: Option<String>,
+    year: Option<u32>,
+) -> Result<String, String> {
+    let url = wrapped_url(playerid.as_deref(), year)?;
     let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
     ncp_net::fetch_text(&client, &url, UT4STATS_MAX)
         .await
@@ -2432,4 +2093,50 @@ pub fn reveal_openal_folder(app: tauri::AppHandle, root: String) -> Result<(), S
 #[tauri::command]
 pub fn repair_master_server(app: tauri::AppHandle) -> Result<bool, String> {
     ncp_host::config::repair_master_server(&engine_ini(&app)?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod wrapped_tests {
+    use super::wrapped_url;
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn builds_player_and_community_urls() {
+        assert_eq!(
+            wrapped_url(None, None).unwrap(),
+            "https://ut4stats.com/api/community_wrapped/"
+        );
+        assert_eq!(
+            wrapped_url(None, Some(2026)).unwrap(),
+            "https://ut4stats.com/api/community_wrapped/?year=2026"
+        );
+        assert_eq!(
+            wrapped_url(Some(ID), Some(2026)).unwrap(),
+            format!("https://ut4stats.com/api/player_wrapped/{ID}/?year=2026")
+        );
+        // Ids are case-insensitive on the site; the launcher sends them lowercased.
+        assert_eq!(
+            wrapped_url(Some(&format!(" {} ", ID.to_uppercase())), None).unwrap(),
+            format!("https://ut4stats.com/api/player_wrapped/{ID}/")
+        );
+    }
+
+    #[test]
+    fn rejects_anything_that_is_not_an_account_id_or_a_year() {
+        for bad in [
+            "",
+            "abc",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789abcdef0123456789abcdeg",
+            "../../admin/0123456789abcdef0123456",
+            "0123456789abcdef/0123456789abcde",
+            "0123456789abcdef?0123456789abcde",
+        ] {
+            assert!(wrapped_url(Some(bad), None).is_err(), "{bad:?}");
+        }
+        assert!(wrapped_url(None, Some(1999)).is_err());
+        assert!(wrapped_url(None, Some(2101)).is_err());
+    }
 }

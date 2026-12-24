@@ -1,12 +1,14 @@
 //! Host-system I/O for the NetcodePlus launcher.
 //!
 //! This is the first crate in the workspace that touches the
-//! filesystem. It owns two narrow concerns:
+//! filesystem. It owns narrow concerns:
 //!
 //! - [`state`]: read and write the persistent launcher state file
 //!   (`installed.json`-style), with atomic write semantics.
 //! - [`install`]: detect a local UT4 install and validate that a
 //!   candidate root looks plausible.
+//! - [`convergence_install`]: install and restore the optional, signed
+//!   Convergence DLL package with transaction backups.
 //!
 //! Network I/O lives elsewhere (HTTPS fetch, pak download —
 //! later phases); UI lives in the Tauri shell. This crate is purely
@@ -25,7 +27,6 @@ pub mod elevate;
 mod error;
 pub mod extract;
 mod fs_util;
-pub mod game_folder_lock;
 pub mod install;
 pub mod launch;
 // Linux (Wine/Lutris) support — pure path/argv helpers. Compiled on every
@@ -73,9 +74,9 @@ pub use crate::install::{
     UtInstall,
 };
 pub use crate::launch::{
-    affinity_presets, launch, launch_owned, logical_cpus, parse_mask_hex, priority_from_label,
-    with_dx12, with_window_mode, AffinityPreset, LaunchOptions, LinuxLaunchSettings,
-    OwnedLaunchError, Priority, DX12_ARG, WINDOWED_ARG,
+    affinity_presets, launch, logical_cpus, parse_mask_hex, priority_from_label, with_dx12,
+    with_window_mode, AffinityPreset, LaunchOptions, LinuxLaunchSettings, Priority, DX12_ARG,
+    WINDOWED_ARG,
 };
 pub use crate::lock_holders::{programs_holding_files_under, LockHolder};
 pub use crate::openal_install::{

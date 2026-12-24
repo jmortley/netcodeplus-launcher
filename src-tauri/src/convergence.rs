@@ -1,14 +1,9 @@
-//! Convergence installation status and voice-ticket enrollment.
-//!
-//! Checks managed installation state against the signed manifest and redeems
-//! one-time exchange codes with the ticket service. Credentials are checked
-//! against the signed-in account and stored in SDK-compatible DPAPI files.
+//! Convergence installation status against the signed manifest.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::path::Path;
 #[cfg(debug_assertions)]
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The current signed offer and managed install state. When no offer is
 /// published, installation state is unknown rather than presumed absent.
@@ -18,6 +13,7 @@ pub struct ConvergenceStatus {
     version: Option<String>,
     installed: Option<bool>,
     preview: bool,
+    session_mode_supported: bool,
 }
 
 fn status_for_entry(
@@ -30,20 +26,24 @@ fn status_for_entry(
             version: None,
             installed: None,
             preview: false,
+            session_mode_supported: false,
         }),
-        Some(entry) => Ok(ConvergenceStatus {
-            offered: true,
-            preview: false,
-            version: Some(entry.version.clone()),
-            installed: Some(
-                ncp_host::convergence_install::installed_current_with_evidence(
-                    root,
-                    entry,
-                    &crate::trust_root::trust_root(),
-                )
-                .map_err(|error| error.to_string())?,
-            ),
-        }),
+        Some(entry) => {
+            let installed = ncp_host::convergence_install::installed_current_with_evidence(
+                root,
+                entry,
+                &crate::trust_root::trust_root(),
+            )
+            .map_err(|error| error.to_string())?;
+            Ok(ConvergenceStatus {
+                offered: true,
+                preview: false,
+                version: Some(entry.version.clone()),
+                installed: Some(installed),
+                session_mode_supported: installed
+                    && crate::voice_session::supports_session_mode(&entry.vivox_dll_sha256),
+            })
+        }
     }
 }
 
@@ -89,19 +89,14 @@ pub async fn convergence_status(
     app: tauri::AppHandle,
     root: String,
 ) -> Result<ConvergenceStatus, String> {
-    #[cfg(debug_assertions)]
-    if let Some(entry) = dev_preview_entry() {
-        let installed = ncp_host::convergence_install::installed(Path::new(&root), &entry)
-            .map_err(|error| error.to_string())?;
-        return Ok(ConvergenceStatus {
-            offered: true,
-            version: Some(entry.version),
-            installed: Some(installed),
-            preview: true,
-        });
-    }
     let (manifest, _, _, _) = crate::updates::fetch_verify(&app).await?;
     status_for_entry(Path::new(&root), manifest.convergence.as_ref())
+}
+
+#[cfg(windows)]
+pub(crate) async fn voice_supported(app: &tauri::AppHandle, root: &Path) -> Result<bool, String> {
+    let (manifest, _, _, _) = crate::updates::fetch_verify(app).await?;
+    Ok(status_for_entry(root, manifest.convergence.as_ref())?.session_mode_supported)
 }
 
 fn convergence_operation_error(error: ncp_host::convergence_install::ConvergenceError) -> String {
@@ -195,9 +190,6 @@ pub async fn convergence_install(
         return Err(format!("Convergence download/verify failed: {error}"));
     }
     let result = (|| {
-        let guard =
-            ncp_host::game_folder_lock::acquire(root_path, std::time::Duration::from_secs(2))
-                .map_err(|error| format!("could not acquire the game-folder lock: {error}"))?;
         let state = ncp_host::state::read(&state_path)
             .map_err(|error| format!("could not read the manifest replay floor: {error}"))?
             .ok_or("manifest replay floor is unavailable")?;
@@ -213,7 +205,9 @@ pub async fn convergence_install(
             state.highest_manifest_sequence,
         )
         .map_err(|error| format!("could not verify installation evidence: {error}"))?;
-        let canonical_root = guard.canonical_root().to_path_buf();
+        let canonical_root = root_path
+            .canonicalize()
+            .map_err(|error| format!("could not resolve game folder: {error}"))?;
         let outcome = ncp_host::convergence_install::install_with_evidence(
             &canonical_root,
             &zip_path,
@@ -225,14 +219,9 @@ pub async fn convergence_install(
         );
         // A protected (e.g. `Program Files`) install denies the write; hand the
         // operation to the elevated worker rather than reporting it unsupported.
-        // The cooperative lock must not be held across the elevation boundary
-        // (see `game_folder_lock` docs), so it is dropped before relaunching;
-        // the elevated worker acquires its own for the duration of its
-        // one-shot transaction.
         #[cfg(not(debug_assertions))]
         if let Err(ncp_host::convergence_install::ConvergenceError::Io(io_error)) = &outcome {
             if io_error.kind() == std::io::ErrorKind::PermissionDenied {
-                drop(guard);
                 let staged = crate::elevated::StagedManifest::write(
                     "ncp-convergence-manifest",
                     &json,
@@ -281,22 +270,18 @@ pub async fn convergence_restore(root: String) -> Result<(), String> {
         )
         .map_err(|error| error.to_string());
     }
-    let guard = ncp_host::game_folder_lock::acquire(root_path, std::time::Duration::from_secs(2))
-        .map_err(|error| format!("could not acquire the game-folder lock: {error}"))?;
-    let canonical_root = guard.canonical_root().to_path_buf();
+    let canonical_root = root_path
+        .canonicalize()
+        .map_err(|error| format!("could not resolve game folder: {error}"))?;
     let outcome = ncp_host::convergence_install::restore_with_evidence(
         &canonical_root,
         &crate::trust_root::trust_root(),
         ncp_host::convergence_install::shipping_client_running,
     );
-    // Same protected-folder handoff as install: drop the cooperative lock
-    // before relaunching elevated (it is not held across that boundary), and
-    // let the elevated worker re-verify the signed historical evidence itself
-    // straight off disk.
+    // The elevated worker re-verifies the signed historical evidence itself.
     #[cfg(not(debug_assertions))]
     if let Err(ncp_host::convergence_install::ConvergenceError::Io(io_error)) = &outcome {
         if io_error.kind() == std::io::ErrorKind::PermissionDenied {
-            drop(guard);
             return elevate_convergence_restore(&canonical_root);
         }
     }
@@ -623,22 +608,8 @@ pub fn run_elevated_convergence_install(args: &[String]) -> i32 {
         return 4;
     }
 
-    // The parent's cooperative lock is not held across the elevation boundary
-    // (see `game_folder_lock` docs); acquire our own briefly for the duration
-    // of this one-shot transaction.
-    let guard =
-        match ncp_host::game_folder_lock::acquire(root_path, std::time::Duration::from_secs(5)) {
-            Ok(g) => g,
-            Err(e) => {
-                let _ = std::fs::write(
-                    &log_path,
-                    format!("could not acquire game-folder lock: {e}\n"),
-                );
-                return 5;
-            }
-        };
     let result = ncp_host::convergence_install::install_with_evidence(
-        guard.canonical_root(),
+        root_path,
         Path::new(&zip),
         &entry,
         &evidence,
@@ -689,20 +660,9 @@ pub fn run_elevated_convergence_restore(args: &[String]) -> i32 {
         );
         return 4;
     }
-    let guard =
-        match ncp_host::game_folder_lock::acquire(root_path, std::time::Duration::from_secs(5)) {
-            Ok(g) => g,
-            Err(e) => {
-                let _ = std::fs::write(
-                    &log_path,
-                    format!("could not acquire game-folder lock: {e}\n"),
-                );
-                return 5;
-            }
-        };
     let trust = crate::trust_root::trust_root();
     match ncp_host::convergence_install::restore_with_evidence(
-        guard.canonical_root(),
+        root_path,
         &trust,
         ncp_host::convergence_install::shipping_client_running,
     ) {
@@ -717,546 +677,17 @@ pub fn run_elevated_convergence_restore(args: &[String]) -> i32 {
     }
 }
 
-const ENROLL_URL: &str = "https://45-66-136-15.sslip.io/enroll";
-const RESPONSE_MAX_BYTES: u64 = 16 * 1024;
-const TICKET_VERSION: u8 = 1;
-const ACCOUNT_ID_BYTES: usize = 16;
-const TICKET_BYTES: usize = 1 + ACCOUNT_ID_BYTES + 8 + 32;
-const RELAY_KEY_BYTES: usize = 32;
-
-#[derive(Deserialize)]
-struct EnrollmentResponse {
-    ticket: String,
-    relay_key: String,
-}
-
-struct EnrollmentCredentials {
-    ticket: Vec<u8>,
-    relay_key: [u8; RELAY_KEY_BYTES],
-    expires_at: u64,
-}
-
-pub(crate) struct VoiceEnrollment {
-    pub expires_at: u64,
-}
-
-/// Enrolls the supplied one-time code for `expected_account_id` and persists
-/// both credentials in the SDK-compatible current-user credential files. Returns
-/// the validated ticket expiry as Unix seconds after successful storage.
-///
-/// The code is consumed by the service; callers should supply a freshly minted
-/// code and must not retry this function with the same code after an ambiguous
-/// network failure.
-#[cfg(not(windows))]
-pub async fn enroll_voice_ticket(
-    _exchange_code: &str,
-    _expected_account_id: &str,
-) -> Result<VoiceEnrollment, String> {
-    Err("voice ticket enrollment is only supported on Windows".into())
-}
-
-#[cfg(windows)]
-pub async fn enroll_voice_ticket(
-    exchange_code: &str,
-    expected_account_id: &str,
-) -> Result<VoiceEnrollment, String> {
-    let expected_account = parse_hex::<ACCOUNT_ID_BYTES>(expected_account_id)
-        .map_err(|_| "expected account id must be exactly 32 hexadecimal characters".to_string())?;
-    if exchange_code.is_empty() || exchange_code.len() > 256 {
-        return Err("enrollment exchange code is missing or exceeds 256 bytes".into());
-    }
-
-    let client = ncp_net::Client::credential_client().map_err(|error| {
-        format!(
-            "could not initialize the ticket-service HTTP client: {}",
-            network_error(error, exchange_code)
-        )
-    })?;
-    let body = serde_json::json!({ "exchange_code": exchange_code }).to_string();
-    let response = ncp_net::post_json(&client, ENROLL_URL, &[], body, RESPONSE_MAX_BYTES)
-        .await
-        .map_err(|error| {
-            format!(
-                "ticket-service enrollment request failed: {}",
-                network_error(error, exchange_code)
-            )
-        })?;
-
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "system clock is before the Unix epoch".to_string())?
-        .as_secs();
-    let mut credentials = parse_enrollment_response(&response, &expected_account, now)?;
-    let stored = store_credentials(&credentials.ticket, &credentials.relay_key);
-    credentials.ticket.fill(0);
-    credentials.relay_key.fill(0);
-    stored.map(|()| VoiceEnrollment {
-        expires_at: credentials.expires_at,
-    })
-}
-
-// Never include response bodies or redirected URLs in diagnostics. Reqwest can
-// attach a redirect URL, so discard URL-bearing source messages as well.
-fn network_error(error: ncp_net::NetError, code: &str) -> String {
-    use std::error::Error;
-    match error {
-        ncp_net::NetError::Http(error) => {
-            let error = error.without_url();
-            let mut messages = vec![error.to_string()];
-            let mut source = error.source();
-            while let Some(cause) = source {
-                let message = cause.to_string();
-                let lower = message.to_ascii_lowercase();
-                if !lower.contains("http://") && !lower.contains("https://") {
-                    messages.push(message);
-                }
-                source = cause.source();
-            }
-            messages.join(": ").replace(code, "[redacted]")
-        }
-        ncp_net::NetError::HttpStatus { status, .. } => format!("HTTP status {status}"),
-        ncp_net::NetError::ResponseTooLarge { max, .. } => format!("response exceeded {max} bytes"),
-        ncp_net::NetError::NotUtf8 { .. } => "response was not UTF-8".into(),
-        ncp_net::NetError::Io(error) => format!("network I/O error: {error}"),
-        _ => "unexpected network error".into(),
-    }
-}
-
-fn parse_enrollment_response(
-    response: &str,
-    expected_account: &[u8; ACCOUNT_ID_BYTES],
-    now_unix: u64,
-) -> Result<EnrollmentCredentials, String> {
-    let response: EnrollmentResponse = serde_json::from_str(response)
-        .map_err(|_| "ticket service returned malformed enrollment JSON".to_string())?;
-
-    let ticket = decode_hex(&response.ticket, TICKET_BYTES)
-        .map_err(|_| "ticket service returned a malformed ticket encoding".to_string())?;
-    if ticket[0] != TICKET_VERSION {
-        return Err("ticket service returned an unsupported ticket version".into());
-    }
-
-    let account_start = 1;
-    let account_end = account_start + ACCOUNT_ID_BYTES;
-    if ticket[account_start..account_end] != expected_account[..] {
-        return Err("ticket account does not match the expected account".into());
-    }
-
-    let expiry_start = account_end;
-    let expiry_end = expiry_start + 8;
-    let expires_at = u64::from_be_bytes(
-        ticket[expiry_start..expiry_end]
-            .try_into()
-            .expect("ticket size was checked"),
-    );
-    if expires_at <= now_unix {
-        return Err("ticket service returned an expired ticket".into());
-    }
-
-    let relay_key = parse_hex::<RELAY_KEY_BYTES>(&response.relay_key)
-        .map_err(|_| "ticket service did not provide a valid 32-byte relay key".to_string())?;
-
-    Ok(EnrollmentCredentials {
-        ticket,
-        relay_key,
-        expires_at,
-    })
-}
-
-fn decode_hex(text: &str, expected_bytes: usize) -> Result<Vec<u8>, ()> {
-    if text.len() != expected_bytes * 2 || !text.is_ascii() {
-        return Err(());
-    }
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(expected_bytes);
-    for pair in bytes.chunks_exact(2) {
-        let high = hex_nibble(pair[0]).ok_or(())?;
-        let low = hex_nibble(pair[1]).ok_or(())?;
-        decoded.push((high << 4) | low);
-    }
-    Ok(decoded)
-}
-
-fn parse_hex<const N: usize>(text: &str) -> Result<[u8; N], ()> {
-    let bytes = decode_hex(text, N)?;
-    bytes.try_into().map_err(|_| ())
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-#[cfg(windows)]
-fn prepare_voice_directory() -> Result<std::path::PathBuf, String> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "could not resolve LOCALAPPDATA for voice credentials".to_string())?;
-    let directory = std::path::PathBuf::from(local_app_data).join("UT4VoiceRelay");
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("could not create the voice credential directory: {error}"))?;
-    ensure_connection_config(
-        &directory,
-        std::env::var_os("VIVOX_RELAY_HOST"),
-        std::env::var_os("VIVOX_RELAY_PORT"),
-    )?;
-    Ok(directory)
-}
-
-/// Validate per-user settings before minting an enrollment exchange code.
-#[cfg(windows)]
-pub(crate) fn prepare_voice_configuration() -> Result<(), String> {
-    prepare_voice_directory().map(|_| ())
-}
-
-#[cfg(not(windows))]
-pub(crate) fn prepare_voice_configuration() -> Result<(), String> {
-    Err("voice ticket enrollment is only supported on Windows".into())
-}
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn replace_credential_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
-    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: both paths are live, NUL-terminated UTF-16 buffers. The staged
-    // file is in the destination directory, so replacement stays on one volume.
-    if unsafe {
-        MoveFileExW(
-            from.as_ptr(),
-            to.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    } == 0
-    {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn store_credentials(ticket: &[u8], relay_key: &[u8; RELAY_KEY_BYTES]) -> Result<(), String> {
-    static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = STORE_LOCK
-        .lock()
-        .map_err(|_| "voice credential store lock is poisoned".to_string())?;
-    let directory = prepare_voice_directory()?;
-    let protected_ticket = protect(ticket)?;
-    let protected_key = protect(relay_key)?;
-    store_protected(
-        &directory,
-        &protected_ticket,
-        &protected_key,
-        replace_credential_file,
-    )
-}
-
-// Files contain only DPAPI ciphertext. Each is created exclusively in the
-// destination directory, so replacement stays on the same filesystem.
-#[cfg(any(windows, test))]
-struct StagedFile {
-    path: std::path::PathBuf,
-    preserve: bool,
-}
-
-#[cfg(any(windows, test))]
-impl Drop for StagedFile {
-    fn drop(&mut self) {
-        if !self.preserve {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-fn stage_file(directory: &std::path::Path) -> std::io::Result<(StagedFile, std::fs::File)> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    for _ in 0..100 {
-        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = directory.join(format!(
-            ".convergence-{}-{sequence}.stage",
-            std::process::id()
-        ));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => {
-                return Ok((
-                    StagedFile {
-                        path,
-                        preserve: false,
-                    },
-                    file,
-                ));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not allocate a unique staging file",
-    ))
-}
-
-#[cfg(any(windows, test))]
-fn stage_bytes(directory: &std::path::Path, data: &[u8]) -> std::io::Result<StagedFile> {
-    use std::io::Write;
-    let (staged, mut file) = stage_file(directory)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    Ok(staged)
-}
-
-#[cfg(windows)]
-fn validate_endpoint(host: &str, port: &str) -> Result<(), String> {
-    if host.is_empty()
-        || host.len() >= 255
-        || !host
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
-    {
-        return Err("invalid relay host in voice connection configuration".into());
-    }
-    if port.is_empty()
-        || port.len() >= 15
-        || !port.bytes().all(|c| c.is_ascii_digit())
-        || !matches!(port.parse::<u32>(), Ok(1..=65535))
-    {
-        return Err("invalid relay port in voice connection configuration".into());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn validate_connection_config(path: &std::path::Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::fs::MetadataExt;
-    use windows_sys::Win32::System::WindowsProgramming::GetPrivateProfileStringW;
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| format!("could not inspect voice connection configuration: {error}"))?;
-    if !metadata.file_type().is_file() || metadata.file_attributes() & 0x400 != 0 {
-        return Err("voice connection configuration is not a regular file".into());
-    }
-    let absolute = std::fs::canonicalize(path)
-        .map_err(|error| format!("could not resolve voice connection configuration: {error}"))?;
-    let path: Vec<u16> = absolute.as_os_str().encode_wide().chain(Some(0)).collect();
-    let read = |key: &str, size: usize| -> Result<String, String> {
-        let section: Vec<u16> = "Connection".encode_utf16().chain(Some(0)).collect();
-        let key: Vec<u16> = key.encode_utf16().chain(Some(0)).collect();
-        let empty = [0u16];
-        let mut value = vec![0u16; size];
-        // SAFETY: all strings are NUL-terminated and the output buffer is sized for the call.
-        let length = unsafe {
-            GetPrivateProfileStringW(
-                section.as_ptr(),
-                key.as_ptr(),
-                empty.as_ptr(),
-                value.as_mut_ptr(),
-                size as u32,
-                path.as_ptr(),
-            )
-        } as usize;
-        if length == 0 || length >= size - 1 {
-            return Err("voice connection configuration requires relay_host and relay_port".into());
-        }
-        String::from_utf16(&value[..length])
-            .map_err(|_| "invalid voice connection configuration encoding".into())
-    };
-    validate_endpoint(&read("relay_host", 256)?, &read("relay_port", 16)?)
-}
-
-#[cfg(windows)]
-fn ensure_connection_config(
-    directory: &std::path::Path,
-    host: Option<std::ffi::OsString>,
-    port: Option<std::ffi::OsString>,
-) -> Result<(), String> {
-    let destination = directory.join("connection.ini");
-    match std::fs::symlink_metadata(&destination) {
-        Ok(_) => return validate_connection_config(&destination),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "could not inspect voice connection configuration: {error}"
-            ));
-        }
-    }
-    let setting = |value: Option<std::ffi::OsString>, default: &str| -> Result<String, String> {
-        match value {
-            Some(value) if !value.is_empty() => value
-                .into_string()
-                .map_err(|_| "legacy relay setting is not valid Unicode".into()),
-            _ => Ok(default.to_string()),
-        }
-    };
-    let host = setting(host, "45.66.136.15")?;
-    let port = setting(port, "52020")?;
-    validate_endpoint(&host, &port)?;
-    let contents = format!("[Connection]\r\nrelay_host={host}\r\nrelay_port={port}\r\n");
-    let staged = stage_bytes(directory, contents.as_bytes())
-        .map_err(|error| format!("could not stage voice connection configuration: {error}"))?;
-    match std::fs::hard_link(&staged.path, &destination) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => {
-            return Err(format!(
-                "could not save voice connection configuration: {error}"
-            ));
-        }
-    }
-    validate_connection_config(&destination)
-}
-
-#[cfg(any(windows, test))]
-fn store_protected(
-    directory: &std::path::Path,
-    ticket: &[u8],
-    key: &[u8],
-    mut replace: impl FnMut(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
-) -> Result<(), String> {
-    use std::io::ErrorKind;
-    let ticket_path = directory.join("relay-ticket.bin");
-    let key_path = directory.join("relay-ticket.bin.transport-key");
-    let staged_ticket =
-        stage_bytes(directory, ticket).map_err(|e| format!("could not stage voice ticket: {e}"))?;
-    let staged_key =
-        stage_bytes(directory, key).map_err(|e| format!("could not stage relay key: {e}"))?;
-
-    let mut backup = match std::fs::File::open(&ticket_path) {
-        Ok(mut old) => {
-            let (backup, mut file) = stage_file(directory)
-                .map_err(|e| format!("could not create ticket backup: {e}"))?;
-            std::io::copy(&mut old, &mut file)
-                .and_then(|_| file.sync_all())
-                .map_err(|e| format!("could not back up voice ticket: {e}"))?;
-            Some(backup)
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("could not read existing voice ticket: {e}")),
-    };
-    replace(&staged_ticket.path, &ticket_path)
-        .map_err(|e| format!("could not replace voice ticket: {e}"))?;
-    if let Err(error) = replace(&staged_key.path, &key_path) {
-        let rollback = match backup.as_mut() {
-            Some(old) => match replace(&old.path, &ticket_path) {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    old.preserve = true;
-                    Err(format!(
-                        "{error}; encrypted backup retained at {}",
-                        old.path.display()
-                    ))
-                }
-            },
-            None => std::fs::remove_file(&ticket_path).map_err(|e| e.to_string()),
-        };
-        return match rollback {
-            Ok(()) => Err(format!(
-                "could not replace relay key: {error}; ticket rolled back"
-            )),
-            Err(rollback) => Err(format!(
-                "could not replace relay key: {error}; ticket rollback failed: {rollback}"
-            )),
-        };
-    }
-    Ok(())
-}
-
-/// Protects bytes with DPAPI's default CurrentUser scope in the raw blob
-/// format used by the SDK. The unsafe blocks only call Windows and copy the
-/// OS-owned output while its pointer is live.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    use std::ffi::c_void;
-    use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
-    use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-    };
-
-    let description: Vec<u16> = "UT4VoiceRelay ticket\0".encode_utf16().collect();
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(plaintext.len())
-            .map_err(|_| "credential data exceeds the DPAPI size limit".to_string())?,
-        pbData: plaintext.as_ptr().cast_mut(),
-    };
-    let mut output = CRYPT_INTEGER_BLOB {
-        cbData: 0,
-        pbData: std::ptr::null_mut(),
-    };
-    // SAFETY: input and description point to live, sized buffers; optional
-    // entropy/prompt pointers are null; output is initialized for the API to
-    // fill. On success Windows owns output.pbData and it is released below.
-    let protected = unsafe {
-        CryptProtectData(
-            &input,
-            description.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null::<c_void>(),
-            std::ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        )
-    };
-    if protected == 0 {
-        return Err(format!(
-            "Windows DPAPI could not protect voice credentials: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    if output.pbData.is_null() || output.cbData == 0 {
-        if !output.pbData.is_null() {
-            // SAFETY: output.pbData was allocated by CryptProtectData.
-            unsafe { LocalFree(output.pbData.cast::<c_void>() as HLOCAL) };
-        }
-        return Err("Windows DPAPI returned an empty protected credential".into());
-    }
-
-    // SAFETY: DPAPI returned a non-null allocation of cbData bytes. Copy it
-    // before freeing the OS allocation; the file receives its raw blob format.
-    let protected_bytes =
-        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
-    // SAFETY: output.pbData is the allocation returned by CryptProtectData.
-    unsafe { LocalFree(output.pbData.cast::<c_void>() as HLOCAL) };
-
-    Ok(protected_bytes)
-}
-
-#[cfg(all(test, windows))]
-mod tests {
+#[cfg(test)]
+mod status_tests {
     use super::*;
 
     #[test]
-    fn credential_renewal_replaces_ticket_and_relay_key() {
-        let directory = tempfile::tempdir().unwrap();
-        let ticket = directory.path().join("relay-ticket.bin");
-        let key = directory.path().join("relay-ticket.bin.transport-key");
-        std::fs::write(&ticket, b"old-ticket").unwrap();
-        std::fs::write(&key, b"old-key").unwrap();
-
-        store_protected(
-            directory.path(),
-            b"renewed-ticket",
-            b"rotated-key",
-            replace_credential_file,
-        )
-        .unwrap();
-
-        assert_eq!(std::fs::read(ticket).unwrap(), b"renewed-ticket");
-        assert_eq!(std::fs::read(key).unwrap(), b"rotated-key");
+    fn absent_signed_offer_is_not_reported_as_installed_or_available() {
+        let status = status_for_entry(Path::new("nonexistent-install"), None).unwrap();
+        assert!(!status.offered);
+        assert!(status.version.is_none());
+        assert!(status.installed.is_none());
+        assert!(!status.preview);
+        assert!(!status.session_mode_supported);
     }
 }

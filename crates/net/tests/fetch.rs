@@ -88,3 +88,24 @@ async fn fetch_text_rejects_invalid_utf8() {
     let err = fetch_text(&client, &url, 1024).await.unwrap_err();
     assert!(matches!(err, NetError::NotUtf8 { .. }), "got {err:?}");
 }
+
+#[tokio::test]
+async fn credential_client_does_not_send_over_http() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/enroll"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = Client::credential_client().unwrap();
+    let result = ncp_net::post_json(
+        &client,
+        &format!("{}/enroll", server.uri()),
+        &[],
+        "{}".into(),
+        1024,
+    )
+    .await;
+    assert!(result.is_err());
+}

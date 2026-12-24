@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { confirm, message, open } from "@tauri-apps/plugin-dialog";
+import { finishVoiceWarning, tryVerifiedVoiceLaunch, warnIfVoiceUnavailable, windowActionForVoiceWarning } from "./voice-fallback";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import {
   isPermissionGranted,
@@ -161,19 +162,8 @@ interface ConvergenceStatus {
   version: string | null;
   installed: boolean | null;
   preview: boolean;
+  session_mode_supported: boolean;
 }
-
-interface VoiceLaunchOutcome {
-  outcome: "started" | "failed" | "uncertain";
-  status_file: string | null;
-  affinity_warning: boolean;
-  message: string | null;
-  reason: string | null;
-}
-
-type SelectedLaunchOutcome =
-  | { mode: "normal"; affinity_warning: false }
-  | { mode: "voice"; affinity_warning: boolean; friends_warning?: string };
 
 interface LauncherState {
   install_path: string | null;
@@ -452,8 +442,7 @@ const state = {
   // Start the game on the DirectX 12 renderer (default OFF; mirrors launch_dx12).
   // Added by the backend as -dx12, the same way as the windowed switch.
   launchDx12: false,
-  // Per-user opt-in for the optional Convergence voice addon. The backend still
-  // verifies the current signed install before every voice-enabled launch.
+  // Legacy opt-in is retained so users are warned while voice is unavailable.
   convergenceVoice: false,
   linkedId: null as string | null,
   linkedName: null as string | null,
@@ -2452,61 +2441,21 @@ function persist() {
   }).catch((err) => console.error("save_launch_prefs failed:", err));
 }
 
-function openLauncherLoginForVoice(
-  sourceStatus: HTMLElement | null,
-  message = "Sign in here once, then start the game again. This same launcher session logs in both UT4 and the Convergence voice addon.",
-): void {
-  switchView("home");
-  renderDashAccount();
-  const authStatus = document.getElementById("ut4-auth-status");
-  if (authStatus) authStatus.innerHTML = `<span class="warn">${escape(message)}</span>`;
-  if (sourceStatus && sourceStatus !== authStatus)
-    sourceStatus.innerHTML = `<span class="warn">${escape(message)}</span>`;
-  const user = document.getElementById("ut4-user") as HTMLInputElement | null;
-  user?.scrollIntoView({ block: "center" });
-  user?.focus();
+async function showVoiceWarning(text: string): Promise<void> {
+  await message(text, { title: "Convergence voice unavailable", kind: "warning" });
 }
 
-async function launchSelectedGame(
-  di: DetectedInstall,
-  args: string[],
-  sourceStatus: HTMLElement | null,
-): Promise<SelectedLaunchOutcome | undefined> {
-  if (state.convergenceVoice) {
-    if (!state.ut4?.logged_in) {
-      openLauncherLoginForVoice(sourceStatus);
-      return undefined;
-    }
-    const outcome = await invoke<VoiceLaunchOutcome>("launch_game_with_voice", {
-      executable: di.install.executable,
-      args,
-      priority: state.priority,
-      affinityMaskHex: state.affinityHex || null,
+type VoiceLaunchOutcome = { warning: string | null; deferred_window_action: string | null };
+async function tryVoiceLaunch(root: string, args: string[]): Promise<VoiceLaunchOutcome | null> {
+  return tryVerifiedVoiceLaunch(
+    state.convergenceVoice,
+    platformOs === "windows",
+    async () => (await invoke<ConvergenceStatus>("convergence_status", { root })).session_mode_supported,
+    () => invoke<VoiceLaunchOutcome>("launch_game_with_voice", {
+      root, args, priority: state.priority, affinityMaskHex: state.affinityHex || null,
       windowAction: state.launchWindowAction,
-      voiceOptIn: true,
-    });
-    if (outcome.outcome !== "started") {
-      const status = outcome.status_file ? ` Status file: ${outcome.status_file}.` : "";
-      const detail = outcome.reason ?? outcome.message ?? "voice worker did not confirm launch";
-      throw new Error(
-        outcome.outcome === "uncertain"
-          ? `Convergence launch is uncertain: ${detail}. Do not retry; the game may already have started.${status}`
-          : `Convergence launch failed: ${detail}.${status}`,
-      );
-    }
-    return { mode: "voice", affinity_warning: outcome.affinity_warning };
-  }
-
-  const auth = await ut4AuthArgs(di.install.root);
-  await invoke("launch_game", {
-    executable: di.install.executable,
-    args: [...args, ...auth.args],
-    priority: state.priority,
-    affinityMaskHex: state.affinityHex || null,
-    windowAction: state.launchWindowAction,
-    env: auth.env,
-  });
-  return { mode: "normal", affinity_warning: false };
+    }),
+  );
 }
 
 // `aimTrainer` (the hero's AIM TRAINER button) adds -ncpaimtrain: NetcodePlus waits
@@ -2584,27 +2533,47 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
     di.profiles.find((p) => p.label === state.profileLabel) ?? di.profiles[selectedProfileIndex(di)];
   const status = document.getElementById("launch-status")!;
 
-  status.textContent = state.convergenceVoice ? "Starting UT4 with Convergence voice…" : "Launching…";
+  status.textContent = "Launching…";
   try {
-    const voice = await launchSelectedGame(
-      di,
-      [...profile.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])],
-      status,
-    );
-    if (voice === undefined) return;
+    const voice = await tryVoiceLaunch(di.install.root, [...profile.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])]);
+    if (voice) {
+      persist();
+      status.innerHTML = `<span class="ok">Launched: ${escape(profile.label)}</span>${voice.warning ? `<div class="warn">${escape(voice.warning)}</div>` : ""}`;
+      if (voice.warning) await finishVoiceWarning(voice.warning, showVoiceWarning, () => invoke("finish_voice_window_action", { windowAction: voice.deferred_window_action ?? "none" }));
+      return;
+    }
+  } catch (err) {
+    if (handleReloginError(err, null)) return;
+    if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
+    status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
+    return;
+  }
+  const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
+  let auth: Ut4AuthLaunch;
+  try {
+    auth = await ut4AuthArgs(di.install.root);
+  } catch (err) {
+    if (handleReloginError(err, null)) return;
+    status.innerHTML = `<span class="warn">UT4 login failed: ${escape(String(err))}</span>`;
+    return;
+  }
+  try {
+    await invoke("launch_game", {
+      executable: di.install.executable,
+      args: [...profile.args, ...auth.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])],
+      priority: state.priority,
+      affinityMaskHex: state.affinityHex || null,
+      windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
+      env: auth.env,
+    });
     persist();
     const aimNote = opts.aimTrainer ? " — the aim trainer opens once you're signed in" : "";
-    const voiceNote =
-      voice.mode === "voice"
-        ? `, Convergence voice${voice.affinity_warning ? " (CPU affinity could not be applied)" : ""}`
-        : "";
     status.innerHTML = `<span class="ok">Launched: ${escape(profile.label)} (${escape(
       state.priority === "real_time" ? "real-time" : state.priority,
     )} priority${state.affinityHex ? `, affinity ${escape(state.affinityHex)}` : ""}${
       state.launchWindowed ? ", windowed" : ""
-    }${state.launchDx12 ? ", DirectX 12" : ""}${voiceNote})${aimNote}</span>${voice.mode === "voice" && voice.friends_warning ? `<div class="warn">${escape(voice.friends_warning)}</div>` : ""}`;
+    }${state.launchDx12 ? ", DirectX 12" : ""})${aimNote}</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
   } catch (err) {
-    if (handleReloginError(err, null)) return;
     if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
     const msg = String(err);
     if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
@@ -2682,6 +2651,7 @@ async function doLaunchElevated(): Promise<void> {
   const profile =
     di.profiles.find((p) => p.label === state.profileLabel) ?? di.profiles[selectedProfileIndex(di)];
   const status = document.getElementById("admin-warn-status");
+  const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
   let auth: Ut4AuthLaunch;
   try {
     // No root argument on purpose: an elevated launch is created by the UAC
@@ -2699,9 +2669,9 @@ async function doLaunchElevated(): Promise<void> {
       // — the backend resolves the executable itself (defense-in-depth).
       root: di.install.root,
       args: [...profile.args, ...auth.args],
-      windowAction: state.launchWindowAction,
+      windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
     });
-    if (status) status.innerHTML = `<span class="ok">Launching as administrator…</span>`;
+    if (status) status.innerHTML = `<span class="ok">Launching as administrator…</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
   } catch (err) {
     if (handleShadowBlock(err, status, di.install.executable, () => void doLaunchElevated()))
       return;
@@ -2720,11 +2690,10 @@ function ut4AccountHtml(): string {
     return `<div class="ut4-account" style="margin-top:14px">
       <span class="ok">UT4: signed in as <strong>${escape(a.display_name ?? a.username ?? "player")}</strong></span>
       &nbsp;·&nbsp;<button id="ut4-logout" type="button" class="link-btn">log out</button>
-      <div id="ut4-auth-status" class="launch-status"></div>
     </div>`;
   }
   return `<div class="ut4-account" style="margin-top:14px">
-    <p class="src"><strong>${state.convergenceVoice ? "Required for Convergence voice" : "Optional"}</strong> — sign in so the launcher logs you in directly (skips the in-game login window, avoids the account picker, enables one-click PUG connect, and uses the same account for the voice addon).
+    <p class="src"><strong>Optional</strong> — sign in so the launcher logs you in directly (skips the in-game login window, avoids the account picker, and enables one-click PUG connect).
       Use the same username &amp; password as your account at
       <button id="ut4-site-link" type="button" class="link-btn">ut4.timiimit.com</button> — the same login the game itself uses.
       <strong>Just your username and password — you do not need any auth code from the website.</strong></p>
@@ -2792,16 +2761,6 @@ async function ut4Logout() {
     await invoke("ut4_logout");
   } catch (err) {
     console.error("ut4_logout failed:", err);
-    try {
-      state.ut4 = await invoke<Ut4Auth>("ut4_auth_status");
-      renderHome();
-      renderTopbarAuth();
-    } catch (statusError) {
-      console.error("ut4_auth_status failed:", statusError);
-    }
-    const status = document.getElementById("ut4-auth-status");
-    if (status) status.innerHTML = `<span class="warn">Sign out could not be completed: ${escape(String(err))}</span>`;
-    return;
   }
   state.ut4 = { logged_in: false, username: null, display_name: null, account_id: null };
   renderHome();
@@ -2866,10 +2825,8 @@ function handleReloginError(err: unknown, statusEl: HTMLElement | null): boolean
   if (!String(err).includes("RELOGIN_REQUIRED")) return false;
   state.ut4 = { logged_in: false, username: null, display_name: null, account_id: null };
   renderHome();
-  const msg = "Your UT4 session expired — sign in again, then try again.";
-  if (state.convergenceVoice) {
-    openLauncherLoginForVoice(statusEl, `${msg} The refreshed launcher session will also sign in the Convergence voice addon.`);
-  } else if (statusEl) {
+  const msg = "Your UT4 session expired — sign in again on the Home tab, then try again.";
+  if (statusEl) {
     statusEl.innerHTML = `<span class="warn">${escape(msg)}</span>`;
   } else {
     const s = document.getElementById("ut4-auth-status");
@@ -3302,6 +3259,7 @@ async function loadAll() {
     void renderLauncherUpdate();
     void renderLauncherCleanup();
     void renderNews();
+    void initWrapped();
     void renderAnnouncements();
     void renderGameInstall();
     void loadStatusData();
@@ -3878,19 +3836,41 @@ async function connectToNow(server: string, password: string, status: HTMLElemen
   const connectUrl = password ? `${server}?Password=${password}` : server;
   // The actual launch: resolve auth args, attach -ncpconnect, spawn the game.
   const doLaunch = async () => {
-    const args = [...profile.args, `-ncpconnect=${connectUrl}`];
-    if (status)
-      status.textContent = state.convergenceVoice
-        ? "Starting UT4 with Convergence voice…"
-        : "Connecting…";
     try {
-      const voice = await launchSelectedGame(di, args, status);
-      if (voice === undefined) return;
-      if (status) {
-        status.innerHTML = `<span class="ok">Launched${voice.mode === "voice" ? " with Convergence voice" : ""} — connecting to ${escape(server)}…</span>${voice.mode === "voice" && voice.friends_warning ? `<div class="warn">${escape(voice.friends_warning)}</div>` : ""}`;
+      const voice = await tryVoiceLaunch(di.install.root, [...profile.args, `-ncpconnect=${connectUrl}`]);
+      if (voice) {
+        if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>${voice.warning ? `<div class="warn">${escape(voice.warning)}</div>` : ""}`;
+        if (voice.warning) await finishVoiceWarning(voice.warning, showVoiceWarning, () => invoke("finish_voice_window_action", { windowAction: voice.deferred_window_action ?? "none" }));
+        return;
       }
     } catch (err) {
       if (handleReloginError(err, status)) return;
+      if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
+      if (status) status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
+      return;
+    }
+    const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
+    let auth: Ut4AuthLaunch;
+    try {
+      auth = await ut4AuthArgs(di.install.root);
+    } catch (err) {
+      if (handleReloginError(err, status)) return;
+      if (status) status.innerHTML = `<span class="warn">UT4 login failed: ${escape(String(err))}</span>`;
+      return;
+    }
+    const args = [...profile.args, ...auth.args, `-ncpconnect=${connectUrl}`];
+    if (status) status.textContent = "Connecting…";
+    try {
+      await invoke("launch_game", {
+        executable: di.install.executable,
+        args,
+        priority: state.priority,
+        affinityMaskHex: state.affinityHex || null,
+        windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
+        env: auth.env,
+      });
+      if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
+    } catch (err) {
       if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
       if (status) status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
       console.error("connect launch failed:", err);
@@ -5876,11 +5856,12 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
   try {
     status = await invoke<ConvergenceStatus>("convergence_status", { root });
   } catch (err) {
-    await renderConvergenceRecovery(section, root, `Status unavailable: ${String(err)}`);
+    console.error("convergence_status failed:", err);
+    section.innerHTML = "";
     return;
   }
   if (!status.offered) {
-    await renderConvergenceRecovery(section, root, null);
+    section.innerHTML = "";
     return;
   }
   const version = status.version ? ` ${escape(status.version)}` : "";
@@ -5889,6 +5870,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       <div class="game-install">
         <div><strong>Convergence: voice and game enhancements${version}</strong> — optional community voice chat and an in-game speaking overlay with player names and team colors.</div>
         <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
+        <div class="warn">Launcher-managed voice enrollment is unavailable. An independently configured Convergence DLL may connect on its own.</div>
         <div class="game-install-actions"><button id="convergence-install" type="button">Download &amp; install</button></div>
         <div id="convergence-status" class="launch-status"></div>
       </div>`;
@@ -5903,8 +5885,8 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       <div class="src">Community voice chat and an in-game speaking overlay with player names and team colors are installed together.</div>
       <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
         state.convergenceVoice ? " checked" : ""
-      } /> Use Convergence voice when this launcher starts UT4</label>
-      <div class="src">Sign in to this launcher to use the same UT4 session for Convergence voice—no second login or standalone client updater. Per-user and opt-in; elevated game launches do not use voice.</div>
+      }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (currently unavailable)"}</label>
+      <div class="src">${status.session_mode_supported ? "When enabled, the launcher enrolls a short-lived voice ticket for this game session. See the privacy policy for details." : "Launcher-managed voice is unavailable for this installation or service configuration. The game still launches normally; a previously configured Convergence DLL may connect on its own."}</div>
       <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
       <div id="convergence-status" class="launch-status"></div>
     </div>`;
@@ -5921,7 +5903,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       state.convergenceVoice = enabled;
       if (message)
         message.innerHTML = enabled
-          ? `<span class="ok">Convergence voice enabled for future launches.</span>`
+          ? `<span class="src">Voice requested for future game launches.</span>`
           : `<span class="src">Convergence voice disabled; launches use the normal path.</span>`;
     } catch (err) {
       toggle.checked = state.convergenceVoice;
@@ -5932,19 +5914,9 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
   });
 }
 
-async function renderConvergenceRecovery(section: HTMLElement, root: string, reason: string | null): Promise<void> {
-  try {
-    const restorable = await invoke<boolean>("convergence_restorable", { root });
-    section.innerHTML = `<div class="game-install"><strong>Convergence: voice and game enhancements</strong><div class="src">Community voice chat and an in-game speaking overlay with player names and team colors.</div>${reason ? `<div class="warn">${escape(reason)}</div>` : '<div class="warn">No signed Convergence package is currently available.</div>'}${restorable ? '<div class="src">The current offer is unavailable, but the verified installation can be restored.</div><div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div><div id="convergence-status" class="launch-status"></div>' : ""}</div>`;
-    document.getElementById("convergence-uninstall")?.addEventListener("click", () => void doConvergenceUninstall(root));
-  } catch (err) {
-    section.innerHTML = `<div class="game-install"><strong>Convergence: voice and game enhancements</strong><div class="warn">${reason ? `${escape(reason)}<br>` : ""}Recovery status unavailable: ${escape(String(err))}. Preserve the existing backup for inspection.</div></div>`;
-  }
-}
-
 async function doConvergenceInstall(root: string): Promise<void> {
   const ok = await confirm(
-    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. UT4 must be closed during install.",
+    "Install Convergence voice and game enhancements? Launcher-managed voice enrollment is currently unavailable. An independently configured Convergence DLL may connect on its own. The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. UT4 must be closed during install.",
     { title: "Install Convergence", kind: "warning", okLabel: "Download & install", cancelLabel: "Cancel" },
   );
   if (!ok) return;
@@ -7368,6 +7340,264 @@ async function renderNews() {
     </div>`;
 }
 
+// ---- year in review ("Wrapped") ---------------------------------------------
+// A yearly recap from ut4stats.com's public /api/player_wrapped/ and
+// /api/community_wrapped/ endpoints (the `ut4stats_wrapped` command). The site
+// sends finished cards — a label, a formatted value, an optional second line and
+// an optional ut4stats link — so the wording, the cards shown and their order can
+// change without a launcher release; this only lays them out. Everything from the
+// site is escaped, and a link is honoured only as a plain path on ut4stats.com.
+// The tab stays hidden until the site reports a recap exists.
+
+interface WrappedRow {
+  rank?: unknown;
+  name?: unknown;
+  value?: unknown;
+  href?: unknown;
+}
+interface WrappedCard {
+  label?: unknown;
+  value?: unknown;
+  sub?: unknown;
+  href?: unknown;
+  rows?: WrappedRow[];
+}
+interface WrappedSection {
+  title?: unknown;
+  accent?: unknown;
+  cards?: WrappedCard[];
+}
+interface WrappedRecap {
+  available?: boolean;
+  year?: number | null;
+  years?: unknown;
+  title?: unknown;
+  subtitle?: unknown;
+  sections?: WrappedSection[];
+}
+
+const wrappedPanel = document.getElementById("wrapped-panel")!;
+const wrappedTeaser = document.getElementById("wrapped-teaser")!;
+const WRAPPED_ACCENTS = new Set(["gold", "blue", "red", "green", "purple", "teal"]);
+const WRAPPED_ID = /^[0-9a-f]{32}$/i;
+const WRAPPED_PATH = /^\/[A-Za-z0-9_\-./]*$/;
+
+const wrapped = {
+  tab: "you" as "you" | "community",
+  year: null as number | null, // null = the newest year the site has
+  years: [] as number[],
+  community: null as WrappedRecap | null,
+  player: null as WrappedRecap | null,
+  loading: false,
+  error: "",
+  seq: 0, // drops the answer of a load that a newer one has replaced
+};
+
+// The player's own recap is keyed by their UT4 account id — the id ut4stats
+// records matches under. Falls back to the profile linked on the Stats tab.
+function wrappedPlayerIds(): string[] {
+  const ids = [state.ut4?.logged_in ? state.ut4.account_id : null, state.linkedId]
+    .filter((id): id is string => !!id && WRAPPED_ID.test(id))
+    .map((id) => id.toLowerCase());
+  return Array.from(new Set(ids));
+}
+
+async function fetchWrapped(playerid: string | null, year: number | null): Promise<WrappedRecap> {
+  const data: unknown = JSON.parse(await invoke<string>("ut4stats_wrapped", { playerid, year }));
+  return data && typeof data === "object" ? (data as WrappedRecap) : { available: false };
+}
+
+function wrappedPlain(value: unknown): string {
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+}
+
+function wrappedText(value: unknown): string {
+  return escape(wrappedPlain(value));
+}
+
+// A recap link is a path on ut4stats.com and nothing else; the site cannot
+// send the launcher to another host.
+function wrappedLink(href: unknown): string {
+  return typeof href === "string" && WRAPPED_PATH.test(href) && !href.startsWith("//") && !href.includes("..")
+    ? `https://ut4stats.com${href}`
+    : "";
+}
+
+function wrappedCardHtml(card: WrappedCard): string {
+  const label = wrappedText(card.label);
+  const sub = wrappedText(card.sub);
+  const subHtml = sub ? `<div class="wr-sub">${sub}</div>` : "";
+  if (Array.isArray(card.rows)) {
+    const rows = card.rows
+      .slice(0, 10)
+      .map((row) => {
+        const url = wrappedLink(row.href);
+        const name = wrappedText(row.name);
+        return `<li><span class="wr-rank">${wrappedText(row.rank)}</span>${
+          url
+            ? `<button type="button" class="wr-name wr-link" data-extlink="${url}">${name}</button>`
+            : `<span class="wr-name">${name}</span>`
+        }<span class="wr-row-val">${wrappedText(row.value)}</span></li>`;
+      })
+      .join("");
+    return `<div class="wr-card wr-list"><div class="wr-label">${label}</div><ol>${rows}</ol>${subHtml}</div>`;
+  }
+  const url = wrappedLink(card.href);
+  return `<div class="wr-card"><div class="wr-label">${label}</div><div class="wr-value">${wrappedText(
+    card.value,
+  )}</div>${subHtml}${
+    url ? `<button type="button" class="card-link" data-extlink="${url}">View on ut4stats</button>` : ""
+  }</div>`;
+}
+
+// The recap as plain text, for pasting into Discord.
+function wrappedAsText(recap: WrappedRecap): string {
+  const lines = [wrappedPlain(recap.title), wrappedPlain(recap.subtitle)];
+  for (const section of recap.sections ?? []) {
+    lines.push("", `== ${wrappedPlain(section.title)} ==`);
+    for (const card of section.cards ?? []) {
+      if (Array.isArray(card.rows)) {
+        lines.push(`${wrappedPlain(card.label)}:`);
+        for (const row of card.rows.slice(0, 10)) {
+          lines.push(`  ${wrappedPlain(row.rank)}. ${wrappedPlain(row.name)} (${wrappedPlain(row.value)})`);
+        }
+      } else {
+        const sub = wrappedPlain(card.sub);
+        lines.push(`${wrappedPlain(card.label)}: ${wrappedPlain(card.value)}${sub ? ` (${sub})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderWrapped(): void {
+  const mine = wrapped.tab === "you";
+  const recap = mine ? wrapped.player : wrapped.community;
+  const yearLabel = wrapped.year ?? "this year";
+  const yearPick =
+    wrapped.years.length > 1
+      ? `<select id="wr-year" aria-label="Year">${wrapped.years
+          .map((y) => `<option value="${y}"${y === wrapped.year ? " selected" : ""}>${y}</option>`)
+          .join("")}</select>`
+      : "";
+  const head = `<div class="wr-head">
+      <div class="wr-tabs">
+        <button type="button" class="wr-tab${mine ? " active" : ""}" data-wr-tab="you">Your year</button>
+        <button type="button" class="wr-tab${mine ? "" : " active"}" data-wr-tab="community">Community</button>
+      </div>${yearPick}
+    </div>`;
+
+  let body: string;
+  if (wrapped.loading) {
+    body = `<div class="status"><div class="src">Loading…</div></div>`;
+  } else if (wrapped.error) {
+    body = `<div class="status"><div class="warn">Could not load the recap: ${escape(wrapped.error)}</div></div>`;
+  } else if (recap?.available && Array.isArray(recap.sections)) {
+    const sections = recap.sections
+      .filter((s) => Array.isArray(s.cards) && s.cards.length > 0)
+      .map((s) => {
+        const accent = typeof s.accent === "string" && WRAPPED_ACCENTS.has(s.accent) ? ` wr-${s.accent}` : "";
+        const cards = s.cards ?? [];
+        // Leaderboard cards need room for a name and a number on one line.
+        const wide = cards.some((c) => Array.isArray(c.rows)) ? " wr-grid-wide" : "";
+        return `<div class="wr-section${accent}"><h3>${wrappedText(s.title)}</h3><div class="wr-grid${wide}">${cards
+          .map(wrappedCardHtml)
+          .join("")}</div></div>`;
+      })
+      .join("");
+    body = `<div class="wr-title">${wrappedText(recap.title)}</div>
+      <div class="wr-subtitle">${wrappedText(recap.subtitle)}</div>
+      ${sections}
+      <div class="wr-foot">
+        <button type="button" class="link-btn" data-copy="${escape(wrappedAsText(recap))}">Copy as text</button>
+        <span class="src">Stats from ut4stats.com</span>
+      </div>`;
+  } else if (!mine) {
+    body = `<div class="status"><div class="src">There is no community recap for ${yearLabel} yet.</div></div>`;
+  } else if (wrappedPlayerIds().length === 0) {
+    body = `<div class="status">
+        <div>Sign in to see your own year, or link your ut4stats profile.</div>
+        <button type="button" class="card-link" data-nav-to="stats">Link a profile on the Stats tab</button>
+      </div>`;
+  } else {
+    body = `<div class="status">
+        <div>ut4stats has no matches recorded for you in ${yearLabel} yet.</div>
+        <div class="src">The recap is rebuilt from the stats site, so a match played today can take a day to show up.</div>
+      </div>`;
+  }
+  wrappedPanel.innerHTML = head + body;
+
+  wrappedPanel.querySelectorAll<HTMLButtonElement>("[data-wr-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      wrapped.tab = btn.dataset.wrTab === "community" ? "community" : "you";
+      renderWrapped();
+    });
+  });
+  const pick = document.getElementById("wr-year") as HTMLSelectElement | null;
+  pick?.addEventListener("change", () => {
+    wrapped.year = Number(pick.value);
+    void loadWrapped();
+  });
+}
+
+// Fetch both recaps for the chosen year. Runs each time the tab is opened, so a
+// sign-in or a newly linked profile is picked up without a restart.
+async function loadWrapped(): Promise<void> {
+  const seq = ++wrapped.seq;
+  wrapped.loading = true;
+  wrapped.error = "";
+  renderWrapped();
+  try {
+    const year = wrapped.year;
+    const community = await fetchWrapped(null, year);
+    let mine: WrappedRecap | null = null;
+    for (const id of wrappedPlayerIds()) {
+      const recap = await fetchWrapped(id, year);
+      if (recap.available || !mine) mine = recap;
+      if (recap.available) break;
+    }
+    if (seq !== wrapped.seq) return;
+    wrapped.community = community;
+    wrapped.player = mine;
+  } catch (err) {
+    if (seq !== wrapped.seq) return;
+    wrapped.error = String(err);
+    console.error("ut4stats_wrapped failed:", err);
+  }
+  wrapped.loading = false;
+  renderWrapped();
+}
+
+// Startup: ask the site once whether a recap exists. If it does, reveal the tab,
+// and through the turn of the year (Dec 1 to Jan 31) point to it from Home.
+async function initWrapped(): Promise<void> {
+  let community: WrappedRecap;
+  try {
+    community = await fetchWrapped(null, null);
+  } catch (err) {
+    console.error("ut4stats_wrapped failed:", err);
+    return;
+  }
+  const year = community.year;
+  if (!community.available || typeof year !== "number") return;
+  wrapped.community = community;
+  wrapped.year = year;
+  const years = Array.isArray(community.years)
+    ? community.years.filter((y): y is number => typeof y === "number")
+    : [];
+  wrapped.years = years.includes(year) ? years : [year, ...years];
+  const nav = document.getElementById("nav-wrapped");
+  if (nav) nav.style.display = "";
+
+  const now = new Date();
+  if (now >= new Date(year, 11, 1) && now < new Date(year + 1, 1, 1)) {
+    wrappedTeaser.innerHTML = `<div class="wr-teaser">
+        <div><strong>Your ${year} in UT4 is ready.</strong> Matches, frags, favourite maps, your nemesis and more.</div>
+        <button type="button" data-nav-to="wrapped">View Wrapped</button>
+      </div>`;
+  }
+}
+
 // ---- editor installs -------------------------------------------------------
 
 // Set a transient message above the editor list (errors, hints). Empty clears it.
@@ -7631,6 +7861,8 @@ function switchView(name: string): void {
   // Load registered editor installs whenever the Editor tab is opened.
   if (name === "editor") void renderEditor();
   if (name === "ut99") void renderUt99();
+  // Load the year-in-review recap whenever its tab is opened.
+  if (name === "wrapped") void loadWrapped();
 }
 document.querySelectorAll<HTMLButtonElement>(".nav").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.nav ?? "home"));

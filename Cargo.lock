@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-host"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2781,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-manifest"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-net"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "ncp-planner"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "chrono",
  "ncp-manifest",
@@ -2853,14 +2853,13 @@ dependencies = [
 
 [[package]]
 name = "netcodeplus-launcher"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs",
  "discord-rich-presence",
  "fips205",
- "getrandom 0.4.2",
  "keyring",
  "minisign",
  "minisign-verify",
@@ -2884,7 +2883,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "uuid 1.23.1",
  "windows-sys 0.59.0",
  "x11rb",
  "zip",
