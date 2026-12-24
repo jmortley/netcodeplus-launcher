@@ -2559,6 +2559,9 @@ body {
 .wr-purple {
   --wr-accent: #c084fc;
 }
+.wr-teal {
+  --wr-accent: #2dd4bf;
+}
 .wr-section h3 {
   font-size: 0.8rem;
   text-transform: uppercase;
@@ -2688,4 +2691,7 @@ body {
 }
 :root[data-theme="light"] .wr-purple {
   --wr-accent: #7e22ce;
+}
+:root[data-theme="light"] .wr-teal {
+  --wr-accent: #0f766e;
 }

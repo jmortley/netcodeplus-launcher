@@ -7198,7 +7198,7 @@ interface WrappedRecap {
 
 const wrappedPanel = document.getElementById("wrapped-panel")!;
 const wrappedTeaser = document.getElementById("wrapped-teaser")!;
-const WRAPPED_ACCENTS = new Set(["gold", "blue", "red", "green", "purple"]);
+const WRAPPED_ACCENTS = new Set(["gold", "blue", "red", "green", "purple", "teal"]);
 const WRAPPED_ID = /^[0-9a-f]{32}$/i;
 const WRAPPED_PATH = /^\/[A-Za-z0-9_\-./]*$/;
 
