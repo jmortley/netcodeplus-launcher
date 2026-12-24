@@ -104,7 +104,6 @@ fn sample_state() -> LauncherState {
         launch_windowed: true,
         launch_dx12: true,
         convergence_voice_enabled: true,
-        convergence_friends_enabled: true,
         ut4stats_playerid: Some("76561190000000000".to_string()),
         ut4stats_playername: Some("phantaci".to_string()),
         launcher_token: Some("tok_example".to_string()),

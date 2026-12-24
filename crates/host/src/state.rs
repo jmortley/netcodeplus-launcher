@@ -128,10 +128,6 @@ pub struct LauncherState {
     #[serde(default)]
     pub convergence_voice_enabled: bool,
 
-    /// Opt in to the temporary Convergence Friends List. Voice must be enabled.
-    #[serde(default)]
-    pub convergence_friends_enabled: bool,
-
     /// ut4stats.com player id the user linked (one-time), for fetching
     /// their stats panel. `None` = not linked.
     #[serde(default)]
@@ -404,7 +400,6 @@ impl Default for LauncherState {
             launch_windowed: false,
             launch_dx12: false,
             convergence_voice_enabled: false,
-            convergence_friends_enabled: false,
             ut4stats_playerid: None,
             ut4stats_playername: None,
             launcher_token: None,
@@ -431,27 +426,9 @@ impl Default for LauncherState {
 }
 
 impl LauncherState {
-    /// Disable the friends opt-in whenever voice is turned off.
+    /// Persist whether Convergence voice is enabled.
     pub fn set_convergence_voice(&mut self, enabled: bool) {
         self.convergence_voice_enabled = enabled;
-        if !enabled {
-            self.convergence_friends_enabled = false;
-        }
-    }
-
-    /// Enable friends only when voice is enabled.
-    ///
-    /// # Errors
-    /// Returns an error if attempting to enable friends without voice.
-    pub fn set_convergence_friends(
-        &mut self,
-        enabled: bool,
-    ) -> std::result::Result<(), &'static str> {
-        if enabled && !self.convergence_voice_enabled {
-            return Err("Enable Convergence voice before enabling the friends list.");
-        }
-        self.convergence_friends_enabled = enabled;
-        Ok(())
     }
 
     /// Advance the manifest replay floor to `sequence` when it exceeds the
@@ -557,7 +534,6 @@ mod tests {
         assert_eq!(state.installed_launcher_version, None);
         assert_eq!(state.pending_old_launcher_path, None);
         assert!(!state.convergence_voice_enabled);
-        assert!(!state.convergence_friends_enabled);
     }
 
     #[test]

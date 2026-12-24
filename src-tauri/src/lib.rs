@@ -11,7 +11,6 @@ mod commands;
 mod convergence;
 mod editor_commands;
 mod elevated;
-mod friends_window;
 mod game_launch_worker;
 mod gaming_mode;
 mod installer;
@@ -345,7 +344,6 @@ pub fn run() {
             commands::set_launch_windowed,
             commands::set_launch_dx12,
             commands::set_convergence_voice_enabled,
-            commands::set_convergence_friends_enabled,
             commands::save_linux_launch,
             commands::save_linux_gpu_accel,
             commands::save_linux_gaming_mode,
@@ -440,11 +438,6 @@ pub fn run() {
             auth::ut4_login,
             auth::ut4_auth_status,
             auth::resolve_player_names,
-            friends_window::direct_join::ut4_join_friend_direct,
-            friends_window::open_convergence_friends_window,
-            friends_window::close_convergence_friends_window,
-            auth::ut4_friends_list,
-            auth::ut4_register_friend_match,
             auth::ut4_logout,
             auth::ut4_prepare_launch,
             auth::ut4_env_auth_supported,
@@ -476,7 +469,6 @@ pub fn run() {
             if matches!(_event, tauri::RunEvent::Exit) {
                 #[cfg(feature = "ut99")]
                 ut99::content::cancel();
-                friends_window::shutdown();
             }
         });
 }

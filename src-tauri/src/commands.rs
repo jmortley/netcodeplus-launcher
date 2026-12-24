@@ -966,19 +966,6 @@ pub fn set_convergence_voice_enabled(app: tauri::AppHandle, enabled: bool) -> Re
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
-/// Persist the friends-list opt-in only while voice is enabled.
-#[tauri::command]
-pub fn set_convergence_friends_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let path = state_path(&app)?;
-    let mut state = ncp_host::state::read(&path)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    state
-        .set_convergence_friends(enabled)
-        .map_err(str::to_string)?;
-    ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
-}
-
 /// (Linux) Save whether "gaming mode" is on: while the game runs, a detached
 /// watchdog keeps its window fullscreen+focused (fixes the GNOME top bar / dock
 /// drawing over the game and restores fullscreen unredirection) and temporarily

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm, message, open } from "@tauri-apps/plugin-dialog";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import {
   isPermissionGranted,
@@ -184,7 +184,6 @@ interface LauncherState {
   launch_windowed?: boolean;
   launch_dx12?: boolean;
   convergence_voice_enabled?: boolean;
-  convergence_friends_enabled?: boolean;
   ut4stats_playerid: string | null;
   ut4stats_playername: string | null;
   launcher_token: string | null;
@@ -456,7 +455,6 @@ const state = {
   // Per-user opt-in for the optional Convergence voice addon. The backend still
   // verifies the current signed install before every voice-enabled launch.
   convergenceVoice: false,
-  convergenceFriends: false,
   linkedId: null as string | null,
   linkedName: null as string | null,
   launcherToken: null as string | null,
@@ -2484,7 +2482,7 @@ async function launchSelectedGame(
       args,
       priority: state.priority,
       affinityMaskHex: state.affinityHex || null,
-      windowAction: state.convergenceFriends && state.launchWindowAction === "close" ? "minimize" : state.launchWindowAction,
+      windowAction: state.launchWindowAction,
       voiceOptIn: true,
     });
     if (outcome.outcome !== "started") {
@@ -2496,20 +2494,7 @@ async function launchSelectedGame(
           : `Convergence launch failed: ${detail}.${status}`,
       );
     }
-    let friends_warning: string | undefined;
-    if (state.convergenceFriends) {
-      try {
-        await invoke("open_convergence_friends_window");
-      } catch (err) {
-        friends_warning = `UT4 started, but Convergence Friends List could not open: ${String(err)}`;
-        try {
-          await message(friends_warning, { title: "Convergence Friends List", kind: "warning" });
-        } catch (dialogError) {
-          console.error("Could not display friends window warning:", dialogError);
-        }
-      }
-    }
-    return { mode: "voice", affinity_warning: outcome.affinity_warning, friends_warning };
+    return { mode: "voice", affinity_warning: outcome.affinity_warning };
   }
 
   const auth = await ut4AuthArgs(di.install.root);
@@ -3190,7 +3175,6 @@ function applyPrefs(prefs: LauncherState) {
   state.launchWindowed = prefs.launch_windowed ?? false;
   state.launchDx12 = prefs.launch_dx12 ?? false;
   state.convergenceVoice = prefs.convergence_voice_enabled ?? false;
-  state.convergenceFriends = state.convergenceVoice && (prefs.convergence_friends_enabled ?? false);
   state.profileLabel = prefs.launch_profile_label;
   state.linkedId = prefs.ut4stats_playerid;
   state.linkedName = prefs.ut4stats_playername;
@@ -5885,91 +5869,6 @@ async function renderAddons(): Promise<void> {
   void renderEditorInstall();
 }
 
-interface ConvergenceFriend {
-  account_id: string;
-  display_name: string;
-  status: "ACCEPTED" | "PENDING";
-  direction: "INBOUND" | "OUTBOUND";
-  presence: { status: "unknown" | "unavailable" | "not_applicable" } | {
-    status: "in_match";
-    game: { address: string; port: number; open_public_players: number; open_private_players: number; allow_join_in_progress: boolean };
-  };
-}
-
-interface ConvergenceFriendsResult {
-  friends: ConvergenceFriend[];
-  presence_error: string | null;
-}
-
-let convergenceFriendsTimer: ReturnType<typeof setTimeout> | undefined;
-let convergenceFriendsGeneration = 0;
-
-function renderConvergenceFriends(): void {
-  clearTimeout(convergenceFriendsTimer);
-  const generation = ++convergenceFriendsGeneration;
-  const panel = document.getElementById("convergence-friends-panel");
-  if (!panel) return;
-  if (!state.convergenceVoice || !state.convergenceFriends) {
-    panel.innerHTML = "";
-    return;
-  }
-  panel.innerHTML = `<div class="game-install-actions"><button id="convergence-friends-refresh" type="button">Refresh friends</button></div><div id="convergence-friends-list" aria-live="polite"></div><div id="convergence-friends-join-status" aria-live="polite"></div>`;
-  const list = panel.querySelector<HTMLElement>("#convergence-friends-list")!;
-  const refresh = panel.querySelector<HTMLButtonElement>("#convergence-friends-refresh")!;
-  const joinStatus = panel.querySelector<HTMLElement>("#convergence-friends-join-status")!;
-  const load = async () => {
-    if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
-    refresh.disabled = true;
-    list.textContent = "Loading friends…";
-    try {
-      const result = await invoke<ConvergenceFriendsResult>("ut4_friends_list");
-      if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
-      const rows = result.friends.map((friend) => {
-        const relationship = friend.status === "ACCEPTED" ? "Friend" : friend.direction === "INBOUND" ? "Incoming request" : "Outgoing request";
-        const presence = friend.presence.status === "in_match" ? "In match" : friend.presence.status === "not_applicable" ? "—" : friend.presence.status === "unavailable" ? "Presence unavailable" : "Presence unknown";
-        const joinable = friend.status === "ACCEPTED" && friend.presence.status === "in_match" && friend.presence.game.allow_join_in_progress && (friend.presence.game.open_public_players > 0 || friend.presence.game.open_private_players > 0);
-        const join = joinable ? ` <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join friend's match</button>` : "";
-        return `<div><strong>${escape(friend.display_name)}</strong> — ${relationship} — ${presence}${join}</div>`;
-      });
-      list.innerHTML = `${rows.length ? rows.join("") : '<div class="src">No friends found.</div>'}${result.presence_error ? `<div class="warn">Match presence unavailable: ${escape(result.presence_error)}</div>` : ""}`;
-      list.querySelectorAll<HTMLButtonElement>("[data-friend-join]").forEach((button) => {
-        button.addEventListener("click", async () => {
-          const friendId = button.dataset.friendJoin;
-          if (!friendId) {
-            joinStatus.innerHTML = `<span class="warn">Select a friend before joining a match.</span>`;
-            return;
-          }
-          button.disabled = true;
-          joinStatus.textContent = "Checking your friend's match…";
-          try {
-            const result = await invoke<{ message: string }>("ut4_join_friend_direct", { friendId });
-            if (!panel.isConnected || generation !== convergenceFriendsGeneration) return;
-            joinStatus.textContent = result.message;
-          } catch (err) {
-            if (panel.isConnected && generation === convergenceFriendsGeneration)
-              joinStatus.innerHTML = `<span class="warn">Could not join friend's match: ${escape(String(err))}</span>`;
-          } finally {
-            button.disabled = false;
-          }
-        });
-      });
-    } catch (err) {
-      if (panel.isConnected && generation === convergenceFriendsGeneration)
-        list.innerHTML = `<span class="warn">Could not load Convergence Friends List: ${escape(String(err))}. Sign in to the launcher and try Refresh.</span>`;
-    } finally {
-      if (panel.isConnected && generation === convergenceFriendsGeneration) {
-        refresh.disabled = false;
-        convergenceFriendsTimer = setTimeout(() => void load(), 30000);
-      }
-    }
-  };
-  refresh.addEventListener("click", () => {
-    clearTimeout(convergenceFriendsTimer);
-    void load();
-  });
-  void load();
-}
-
 async function upgradeConvergenceSection(root: string): Promise<void> {
   const section = document.getElementById("convergence-section");
   if (!section) return;
@@ -6006,10 +5905,6 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
         state.convergenceVoice ? " checked" : ""
       } /> Use Convergence voice when this launcher starts UT4</label>
       <div class="src">Sign in to this launcher to use the same UT4 session for Convergence voice—no second login or standalone client updater. Per-user and opt-in; elevated game launches do not use voice.</div>
-      <label class="discord-rpc-toggle"><input id="convergence-friends-enabled" type="checkbox"${state.convergenceFriends ? " checked" : ""}${state.convergenceVoice ? "" : " disabled"} /> Convergence Friends List</label>
-      <div class="src">A temporary friends list until master server updates are available again. The separate window opens when you launch with voice; use Alt+Tab to reach it. The launcher stays open while the window uses its sign-in, even if your launch setting is Close. Voice-only presence is not yet available here.</div>
-      <div class="game-install-actions"><button id="convergence-friends-open" type="button"${state.convergenceFriends ? "" : " disabled"}>Open Convergence Friends List</button></div>
-      <div id="convergence-friends-panel"></div>
       <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
       <div id="convergence-status" class="launch-status"></div>
     </div>`;
@@ -6017,78 +5912,24 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
     .getElementById("convergence-uninstall")
     ?.addEventListener("click", () => void doConvergenceUninstall(root));
   const toggle = document.getElementById("convergence-voice-enabled") as HTMLInputElement | null;
-  const friends = document.getElementById("convergence-friends-enabled") as HTMLInputElement | null;
-  const friendsOpen = document.getElementById("convergence-friends-open") as HTMLButtonElement | null;
-  friendsOpen?.addEventListener("click", async () => {
-    const status = document.getElementById("convergence-status");
-    friendsOpen.disabled = true;
-    try {
-      await invoke("open_convergence_friends_window");
-      if (status) status.textContent = "Convergence Friends List opened.";
-    } catch (err) {
-      if (status) status.innerHTML = `<span class="warn">Could not open Convergence Friends List: ${escape(String(err))}</span>`;
-    } finally {
-      friendsOpen.disabled = !state.convergenceFriends;
-    }
-  });
   toggle?.addEventListener("change", async () => {
     const enabled = toggle.checked;
     const message = document.getElementById("convergence-status");
     toggle.disabled = true;
-    if (friends) friends.disabled = true;
     try {
       await invoke("set_convergence_voice_enabled", { enabled });
       state.convergenceVoice = enabled;
-      if (!enabled) state.convergenceFriends = false;
-      if (friends) friends.checked = state.convergenceFriends;
-      if (friendsOpen) friendsOpen.disabled = !state.convergenceFriends;
-      renderConvergenceFriends();
       if (message)
         message.innerHTML = enabled
           ? `<span class="ok">Convergence voice enabled for future launches.</span>`
-          : `<span class="src">Convergence voice and friends disabled; launches use the normal path.</span>`;
-      if (!enabled) {
-        try {
-          await invoke("close_convergence_friends_window");
-        } catch (err) {
-          if (message) message.innerHTML = `<span class="warn">Voice and friends were disabled, but the friends window could not be closed: ${escape(String(err))}</span>`;
-        }
-      }
+          : `<span class="src">Convergence voice disabled; launches use the normal path.</span>`;
     } catch (err) {
       toggle.checked = state.convergenceVoice;
       if (message) message.innerHTML = `<span class="warn">Could not save preference: ${escape(String(err))}</span>`;
     } finally {
       toggle.disabled = false;
-      if (friends) friends.disabled = !state.convergenceVoice;
     }
   });
-  friends?.addEventListener("change", async () => {
-    const enabled = friends.checked;
-    const message = document.getElementById("convergence-status");
-    friends.disabled = true;
-    if (toggle) toggle.disabled = true;
-    try {
-      await invoke("set_convergence_friends_enabled", { enabled });
-      state.convergenceFriends = enabled;
-      if (friendsOpen) friendsOpen.disabled = !enabled;
-      renderConvergenceFriends();
-      if (message) message.textContent = enabled ? "Convergence Friends List enabled." : "Convergence Friends List disabled.";
-      if (!enabled) {
-        try {
-          await invoke("close_convergence_friends_window");
-        } catch (err) {
-          if (message) message.innerHTML = `<span class="warn">Friends were disabled, but the friends window could not be closed: ${escape(String(err))}</span>`;
-        }
-      }
-    } catch (err) {
-      friends.checked = state.convergenceFriends;
-      if (message) message.innerHTML = `<span class="warn">Could not save preference: ${escape(String(err))}</span>`;
-    } finally {
-      friends.disabled = !state.convergenceVoice;
-      if (toggle) toggle.disabled = false;
-    }
-  });
-  renderConvergenceFriends();
 }
 
 async function renderConvergenceRecovery(section: HTMLElement, root: string, reason: string | null): Promise<void> {
@@ -6134,7 +5975,6 @@ async function doConvergenceUninstall(root: string): Promise<void> {
       try {
         await invoke("set_convergence_voice_enabled", { enabled: false });
         state.convergenceVoice = false;
-        state.convergenceFriends = false;
       } catch (err) {
         if (status) status.innerHTML = `<span class="warn">Previous DLLs were restored, but the voice preference could not be saved: ${escape(String(err))}. Disable Convergence voice before launching.</span>`;
         console.error("set_convergence_voice_enabled failed after restore:", err);
