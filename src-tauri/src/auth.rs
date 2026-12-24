@@ -383,6 +383,7 @@ pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
 pub(crate) async fn refresh_friends_session(
     app: &tauri::AppHandle,
 ) -> Result<(String, String), String> {
+    let _session = SESSION_LOCK.lock().await;
     let state = ncp_host::state::read(&state_path(app)?)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
@@ -408,6 +409,9 @@ pub(crate) async fn refresh_friends_session(
     })?;
     let token: TokenResponse =
         serde_json::from_str(&body).map_err(|error| format!("bad token response: {error}"))?;
+    if !token.refresh_token.is_empty() {
+        store_refresh(&token.refresh_token)?;
+    }
     let refreshed_id = token.account_id.as_str();
     let refreshed_id = (refreshed_id.len() == 32
         && refreshed_id.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -424,9 +428,6 @@ pub(crate) async fn refresh_friends_session(
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
     {
         return Err("Invalid access token in master-server response".into());
-    }
-    if !token.refresh_token.is_empty() {
-        let _ = store_refresh(&token.refresh_token);
     }
     Ok((own_id, format!("Bearer {}", token.access_token)))
 }

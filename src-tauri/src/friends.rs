@@ -49,6 +49,7 @@ pub struct FriendMatch {
     allow_join_in_progress: bool,
     open_public_players: u32,
     open_private_players: u32,
+    trust_level: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -149,7 +150,7 @@ fn parse_account_names(
         }
     }
     if names.len() != expected.len() {
-        return Err("Missing friend display name".into());
+        eprintln!("Some friend accounts could not be resolved");
     }
     Ok(names)
 }
@@ -164,21 +165,23 @@ fn parse_match_presence(
         return Err("Too many matches in master-server response".into());
     }
     let mut result = HashMap::new();
-    for entry in matches {
+    let mut ambiguous = HashSet::new();
+    'listings: for entry in matches {
         let mut matched = HashSet::new();
         for field in ["publicPlayers", "privatePlayers"] {
-            let players = entry
-                .get(field)
-                .and_then(serde_json::Value::as_array)
-                .ok_or_else(|| "Invalid match player list".to_string())?;
+            let Some(players) = entry.get(field).and_then(serde_json::Value::as_array) else {
+                eprintln!("Ignoring match listing with invalid player list");
+                continue 'listings;
+            };
             if players.len() > MAX_MATCH_PLAYERS {
-                return Err("Too many match players".into());
+                eprintln!("Ignoring match listing with too many players");
+                continue 'listings;
             }
             for player in players {
-                let id = player
-                    .as_str()
-                    .and_then(canonical_account_id)
-                    .ok_or_else(|| "Invalid match player ID".to_string())?;
+                let Some(id) = player.as_str().and_then(canonical_account_id) else {
+                    eprintln!("Ignoring malformed player ID in match listing");
+                    continue;
+                };
                 if accepted.contains(&id) {
                     matched.insert(id);
                 }
@@ -187,51 +190,69 @@ fn parse_match_presence(
         if matched.is_empty() {
             continue;
         }
-        let bad = || "Invalid friend match information".to_string();
-        let session_id = entry
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .and_then(canonical_account_id)
-            .ok_or_else(bad)?;
-        let address: Ipv4Addr = entry
-            .get("serverAddress")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(bad)?
-            .parse()
-            .map_err(|_| bad())?;
-        if address.is_unspecified() || address.is_multicast() || address.is_broadcast() {
-            return Err(bad());
-        }
-        let port = entry
-            .get("serverPort")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u16::try_from(value).ok())
-            .filter(|value| *value != 0)
-            .ok_or_else(bad)?;
-        let slots = |field: &str| {
-            entry
-                .get(field)
+        let parsed = (|| -> Result<FriendMatch, String> {
+            let bad = || "Invalid friend match information".to_string();
+            let session_id = entry
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(canonical_account_id)
+                .ok_or_else(bad)?;
+            let address: Ipv4Addr = entry
+                .get("serverAddress")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(bad)?
+                .parse()
+                .map_err(|_| bad())?;
+            if address.is_unspecified() || address.is_multicast() || address.is_broadcast() {
+                return Err(bad());
+            }
+            let port = entry
+                .get("serverPort")
                 .and_then(serde_json::Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or_else(bad)
-        };
-        let open_public_players = slots("openPublicPlayers")?;
-        let open_private_players = slots("openPrivatePlayers")?;
-        let allow_join_in_progress = entry
-            .get("allowJoinInProgress")
-            .and_then(serde_json::Value::as_bool)
-            .ok_or_else(bad)?;
-        let game = FriendMatch {
-            session_id,
-            address: address.to_string(),
-            port,
-            allow_join_in_progress,
-            open_public_players,
-            open_private_players,
+                .and_then(|value| u16::try_from(value).ok())
+                .filter(|value| *value != 0)
+                .ok_or_else(bad)?;
+            let slots = |field: &str| {
+                entry
+                    .get(field)
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(bad)
+            };
+            let open_public_players = slots("openPublicPlayers")?;
+            let open_private_players = slots("openPrivatePlayers")?;
+            let allow_join_in_progress = entry
+                .get("allowJoinInProgress")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or_else(bad)?;
+            Ok(FriendMatch {
+                session_id,
+                address: address.to_string(),
+                port,
+                allow_join_in_progress,
+                open_public_players,
+                open_private_players,
+                trust_level: entry
+                    .get("attributes")
+                    .and_then(|attributes| attributes.get("UT_SERVERTRUSTLEVEL_i"))
+                    .and_then(serde_json::Value::as_i64),
+            })
+        })();
+        let game = match parsed {
+            Ok(game) => game,
+            Err(error) => {
+                eprintln!("Ignoring match listing: {error}");
+                continue;
+            }
         };
         for id in matched {
-            if result.insert(id, game_for_friend(&game)).is_some() {
-                return Err("Friend appears in multiple matches".into());
+            if ambiguous.contains(&id) {
+                continue;
+            }
+            if result.insert(id.clone(), game_for_friend(&game)).is_some() {
+                result.remove(&id);
+                ambiguous.insert(id);
+                eprintln!("Ignoring ambiguous friend presence in multiple matches");
             }
         }
     }
@@ -246,6 +267,7 @@ fn game_for_friend(game: &FriendMatch) -> FriendMatch {
         allow_join_in_progress: game.allow_join_in_progress,
         open_public_players: game.open_public_players,
         open_private_players: game.open_private_players,
+        trust_level: game.trust_level,
     }
 }
 
@@ -330,24 +352,34 @@ async fn friend_data(
 #[tauri::command]
 pub async fn ut4_friends_list(app: tauri::AppHandle) -> Result<FriendsList, String> {
     let (_, bearer, client, records) = friend_data(&app).await?;
-    let mut names = fetch_account_names(&client, &records, &bearer).await?;
+    let names = fetch_account_names(&client, &records, &bearer).await?;
     let accepted: HashSet<String> = records
         .iter()
         .filter(|record| record.status == FriendStatus::Accepted)
         .map(|record| record.account_id.clone())
         .collect();
     let presence = fetch_match_presence(&client, &accepted).await;
-    let (mut matches, presence_error) = match presence {
+    let (matches, presence_error) = match presence {
         Ok(matches) => (matches, None),
         Err(error) => (HashMap::new(), Some(error)),
     };
-    let friends = records
+    let friends = assemble_friends(records, names, matches);
+    Ok(FriendsList {
+        friends,
+        presence_error,
+    })
+}
+
+fn assemble_friends(
+    records: Vec<FriendRecord>,
+    mut names: HashMap<String, String>,
+    mut matches: HashMap<String, FriendMatch>,
+) -> Vec<LauncherFriend> {
+    records
         .into_iter()
-        .map(|record| {
-            let display_name = names
-                .remove(&record.account_id)
-                .ok_or_else(|| "Missing friend display name".to_string())?;
-            Ok(LauncherFriend {
+        .filter_map(|record| {
+            let display_name = names.remove(&record.account_id)?;
+            Some(LauncherFriend {
                 display_name,
                 match_info: if record.status == FriendStatus::Accepted {
                     matches.remove(&record.account_id)
@@ -359,16 +391,13 @@ pub async fn ut4_friends_list(app: tauri::AppHandle) -> Result<FriendsList, Stri
                 direction: record.direction,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(FriendsList {
-        friends,
-        presence_error,
-    })
+        .collect()
 }
 
-/// Re-check the accepted friend and current match, register with that match, and
-/// return its validated endpoint. The caller hands it to the launcher's regular
-/// `-ncpconnect` flow; no console commands are typed into the game.
+/// Re-fetch the accepted friend and server-reported match and return its
+/// validated endpoint. The master server's join endpoint currently has no
+/// effect; a successful response does not confirm eligibility or presence.
+/// The caller uses the launcher's regular `-ncpconnect` flow.
 #[tauri::command]
 pub async fn ut4_register_friend_match(
     app: tauri::AppHandle,
@@ -395,7 +424,7 @@ pub async fn ut4_register_friend_match(
     );
     ncp_net::post_form(&client, &url, &[("authorization", &bearer)], &[], 64 * 1024)
         .await
-        .map_err(|error| format!("Could not confirm match registration: {error}"))?;
+        .map_err(|error| format!("Match registration request failed: {error}"))?;
     Ok(FriendMatchRegistration {
         address: game.address.clone(),
         port: game.port,
@@ -456,6 +485,54 @@ mod tests {
     }
 
     #[test]
+    fn missing_account_does_not_hide_resolved_friend() {
+        let missing = "00000000000000000000000000000004";
+        let records = parse_friends(&format!(r#"[{{"accountId":"{FRIEND}","status":"ACCEPTED","direction":"OUTBOUND"}},{{"accountId":"{missing}","status":"ACCEPTED","direction":"INBOUND"}}]"#), OWN).unwrap();
+        let names = parse_account_names(
+            &format!(r#"[{{"id":"{FRIEND}","displayName":"Player One"}}]"#),
+            &records,
+        )
+        .unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[FRIEND], "Player One");
+        assert!(!names.contains_key(missing));
+        let friends = assemble_friends(records, names, HashMap::new());
+        assert_eq!(friends.len(), 1);
+        assert_eq!(friends[0].account_id, FRIEND);
+        assert_eq!(friends[0].display_name, "Player One");
+    }
+
+    #[test]
+    fn malformed_players_and_duplicate_presence_do_not_hide_other_friends() {
+        let other = "00000000000000000000000000000004";
+        let listing = |id: &str, players: Vec<&str>, trust: i64| {
+            serde_json::json!({
+                "id": id, "publicPlayers": players, "privatePlayers": [],
+                "serverAddress": "127.0.0.1", "serverPort": 7777,
+                "openPublicPlayers": 1, "openPrivatePlayers": 0,
+                "allowJoinInProgress": true, "attributes": {"UT_SERVERTRUSTLEVEL_i": trust}
+            })
+        };
+        let body = serde_json::json!([
+            listing(
+                "00000000000000000000000000000005",
+                vec![FRIEND, "bad", other],
+                1
+            ),
+            listing("00000000000000000000000000000006", vec![FRIEND], 0),
+            listing("00000000000000000000000000000007", vec![FRIEND], 0),
+            {"publicPlayers": "not an array"},
+            {"id": "invalid", "publicPlayers": [other], "privatePlayers": []}
+        ])
+        .to_string();
+        let presence =
+            parse_match_presence(&body, &HashSet::from([FRIEND.into(), other.into()])).unwrap();
+        assert!(!presence.contains_key(FRIEND));
+        assert_eq!(presence[other].trust_level, Some(1));
+        assert_eq!(presence[other].port, 7777);
+    }
+
+    #[test]
     fn validates_match_endpoint_and_join_rules() {
         let body = format!(
             r#"[{{"id":"00000000000000000000000000000003","publicPlayers":["{FRIEND}"],"privatePlayers":[],"serverAddress":"127.0.0.1","serverPort":7777,"openPublicPlayers":1,"openPrivatePlayers":0,"allowJoinInProgress":true}}]"#
@@ -474,6 +551,7 @@ mod tests {
             allow_join_in_progress: true,
             open_public_players: 0,
             open_private_players: 0,
+            trust_level: None,
         };
         assert!(validate_join(&full).is_err());
         let closed = FriendMatch {
