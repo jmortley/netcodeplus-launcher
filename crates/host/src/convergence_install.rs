@@ -618,6 +618,7 @@ pub fn install_with_evidence(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_transaction(
     root: &Path,
     zip_path: &Path,
