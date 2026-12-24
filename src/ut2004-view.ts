@@ -256,10 +256,10 @@ export function pugHtml(s: Ut2004Status, pug: Pug | null, queues: Map<string, st
         : mine
           ? button("leave", "Leave", { off: busy, id })
           : button("join", "Join", { primary: true, off: busy, id });
-      return `<div class="ut2004-mode${mine ? " mine" : ""}" role="group" aria-label="${escape(label)}">
+      const count = escape(queues.get(id) ?? "–");
+      return `<div class="ut2004-mode${mine ? " mine" : ""}" role="group" aria-label="${escape(label)}, ${count} players${mine ? ", you're in" : ""}">
         <strong>${escape(label)}</strong>
-        <span class="ut2004-mode-count">${escape(queues.get(id) ?? "–")}</span>
-        <span class="src">${mine ? "You're in" : "players"}</span>
+        <span class="ut2004-mode-count" title="Players queued">${count}</span>
         ${step}
       </div>`;
     })

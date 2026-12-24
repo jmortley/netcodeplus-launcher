@@ -18,7 +18,7 @@
     {
       "id": "competitive-tam",
       "name": "Competitive TAM",
-      "description": "The community's competitive ini: its Direct3D 9 render settings, detail, sound and network settings, with no vsync, decals, coronas, dynamic lights, weather, mouse smoothing or weapon bob. Your name, binds, sensitivity, FOV, resolution, frame rate limits, brightness and volumes stay as they are.",
+      "description": "The community's competitive ini: full screen, its Direct3D 9 render settings, detail, sound and network settings, with no vsync, decals, coronas, dynamic lights, weather, mouse smoothing or weapon bob. Your name, binds, sensitivity, FOV, resolution, frame rate limits, brightness and volumes stay as they are.",
       "settings": [
         {
           "file": "UT2004.ini",
@@ -26,6 +26,14 @@
           "key": "RenderDevice",
           "values": [
             "D3D9Drv.D3D9RenderDevice"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "StartupFullscreen",
+          "values": [
+            "True"
           ]
         },
         {
