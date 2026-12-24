@@ -15,8 +15,12 @@ Two signatures protect players even if the web server or one key is stolen.
 Keep both secret keys and their passphrases off the server, and back them up:
 without them you can't publish to the launchers already out there.
 
-    minisign -G -p ut2004.pub -s ut2004.key
+    minisign -G -E -p ut2004.pub -s ut2004.key
     node tools/manifest-slhdsa.mjs keygen ut2004-slh
+
+`-E` asks for an Ed25519 key, the only kind the launcher reads: minisign 2 makes
+another kind without it. Leave it out with minisign 0.x, which has no such
+option.
 
 Put the public halves in `src-tauri/src/ut2004/mod.rs` and release a launcher:
 
