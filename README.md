@@ -68,6 +68,9 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   click to grab the launcher.
 - **Your stats** — link your ut4stats.com profile to see per-mode rating,
   K/D, per-weapon accuracy, and recent matches (with links back to ut4stats).
+- **Wrapped** — your year in UT4 and the community's, built from ut4stats:
+  matches, frags, favourite maps, duels, rivals and more. The tab appears
+  once ut4stats has a recap for the year.
 - **Performance config + add-ons** — optionally merge a competitive `Engine.ini`
   baseline (FPS cap, gamma, render cvars, OpenAL, async-loading toggle). It
   **backs up your ini first** and never touches your login/online settings;

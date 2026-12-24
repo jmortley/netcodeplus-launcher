@@ -71,6 +71,10 @@
               <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9" /><path d="M12 20V4" /><path d="M19 20v-7" /></svg>
               STATS
             </button>
+            <button class="nav" data-nav="wrapped" id="nav-wrapped" type="button" style="display:none">
+              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8Z" /></svg>
+              WRAPPED
+            </button>
             <button class="nav" data-nav="ut99" id="nav-ut99" type="button" style="display:none">
               <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7" /><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" /></svg>
               UT99
@@ -108,6 +112,7 @@
             <div id="stray-panel"></div>
             <div id="announce-panel"></div>
             <div id="news-panel"></div>
+            <div id="wrapped-teaser"></div>
             <div id="home-hero" class="status">Detecting…</div>
             <div id="home-readycheck"></div>
             <div id="home-live-pug"></div>
@@ -169,6 +174,10 @@
 
           <section id="view-stats" class="view">
             <div id="stats-panel" class="status">…</div>
+          </section>
+
+          <section id="view-wrapped" class="view">
+            <div id="wrapped-panel"></div>
           </section>
 
           <section id="view-ut99" class="view">
