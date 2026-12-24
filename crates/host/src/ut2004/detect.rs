@@ -71,7 +71,9 @@ pub fn installs() -> Vec<Found> {
     found
 }
 
-/// The library folders listed in Steam's `libraryfolders.vdf`.
+/// The library folders listed in Steam's `libraryfolders.vdf`. Only the
+/// Windows search uses it.
+#[cfg(any(windows, test))]
 fn steam_libraries(vdf: &str) -> Vec<PathBuf> {
     vdf.lines()
         .filter_map(|line| {
