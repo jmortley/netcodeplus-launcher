@@ -78,7 +78,91 @@ fn original_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn create_original_copy(source: &Path, expected: &str) -> Result<()> {
+/// Marker substring of the error returned when an adjacent `.original` backup
+/// does not match the DLL this install would back up. Callers (the Tauri
+/// command layer) match on this substring to ask the user whether to
+/// quarantine the mismatched file and continue, or cancel and inspect it
+/// manually, rather than silently choosing either outcome.
+pub const ADJACENT_BACKUP_MISMATCH_MARKER: &str = "adjacent original backup does not match";
+
+/// Preserve a mismatched adjacent `.original` backup under a hash-labelled
+/// quarantine name, never overwriting an existing quarantine file with
+/// different content, then clear the way for a fresh one. Only called once the
+/// user has explicitly chosen to proceed past [`ADJACENT_BACKUP_MISMATCH_MARKER`].
+fn quarantine_mismatched_original(source: &Path, expected: Option<&str>) -> Result<()> {
+    let adjacent = original_path(source);
+    if !exists(&adjacent)? {
+        return Ok(());
+    }
+    let hash = file_hash(&adjacent)?;
+    if expected.is_some_and(|value| value == hash) {
+        return Ok(());
+    }
+    let mut quarantine = adjacent.as_os_str().to_os_string();
+    quarantine.push(format!(".previous-{hash}"));
+    let quarantine = PathBuf::from(quarantine);
+    if exists(&quarantine)? {
+        if file_hash(&quarantine)? == hash {
+            fs::remove_file(&adjacent)?;
+            return Ok(());
+        }
+        return Err(ConvergenceError::Conflict(format!(
+            "cannot preserve mismatched adjacent original backup without overwriting an existing quarantine file: {}",
+            quarantine.display()
+        )));
+    }
+    fs::rename(&adjacent, &quarantine)?;
+    Ok(())
+}
+
+/// Checks the adjacent `.original` backup for `source` against the DLL hash
+/// this install would record as the original (`None` meaning version.dll is
+/// not currently present). A backup matching `expected`, or whose hash is
+/// itself in the signed approved-original allowlist (`is_approved`), is
+/// known-good and is left alone without ever prompting -- it is reused later by
+/// [`create_original_copy`]. Only a backup matching neither is reported via
+/// [`ADJACENT_BACKUP_MISMATCH_MARKER`] unless `resolve_mismatch` is `true`, in
+/// which case it is quarantined so a fresh backup of the current original can
+/// be made.
+fn resolve_adjacent_backup(
+    source: &Path,
+    expected: Option<&str>,
+    is_approved: impl Fn(&str) -> bool,
+    resolve_mismatch: bool,
+) -> Result<()> {
+    let adjacent = original_path(source);
+    if !exists(&adjacent)? {
+        return Ok(());
+    }
+    let hash = file_hash(&adjacent)?;
+    if expected == Some(hash.as_str()) || is_approved(&hash) {
+        return Ok(());
+    }
+    if !resolve_mismatch {
+        return Err(ConvergenceError::Conflict(format!(
+            "{ADJACENT_BACKUP_MISMATCH_MARKER}: {}",
+            adjacent.display()
+        )));
+    }
+    quarantine_mismatched_original(source, expected)
+}
+
+fn create_original_copy(
+    source: &Path,
+    expected: &str,
+    is_approved: impl Fn(&str) -> bool,
+) -> Result<bool> {
+    let adjacent = original_path(source);
+    if exists(&adjacent)? {
+        let hash = file_hash(&adjacent)?;
+        if hash != expected && !is_approved(&hash) {
+            return Err(ConvergenceError::Conflict(format!(
+                "{ADJACENT_BACKUP_MISMATCH_MARKER}: {}",
+                adjacent.display()
+            )));
+        }
+        return Ok(false);
+    }
     let bytes = read_regular_bounded(source, MAX_DLL as usize)?;
     if digest(&bytes) != expected {
         return Err(ConvergenceError::Conflict(format!(
@@ -87,7 +171,8 @@ fn create_original_copy(source: &Path, expected: &str) -> Result<()> {
         )));
     }
     let staged = stage(source.parent().unwrap(), &bytes)?;
-    link_absent(staged.path(), &original_path(source))
+    link_absent(staged.path(), &adjacent)?;
+    Ok(true)
 }
 
 struct Paths {
@@ -435,6 +520,28 @@ fn remove_if_hash(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// Like [`remove_if_hash`], but also accepts a hash in the signed
+/// approved-original allowlist, not only an exact match for `expected`. Used
+/// only for the adjacent `.original` backup after a verified restore: that
+/// file may have been reused from a different approved build rather than
+/// created by this specific install (see `resolve_adjacent_backup`), so an
+/// approved-but-different hash is still known-good and safe to clear.
+fn remove_if_hash_or_approved(
+    path: &Path,
+    expected: &str,
+    is_approved: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let hash = file_hash(path)?;
+    if hash != expected && !is_approved(&hash) {
+        return Err(ConvergenceError::Conflict(format!(
+            "modified file preserved: {}",
+            path.display()
+        )));
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}
+
 fn cleanup_backup(p: &Paths, record: &Record, restoring: bool) -> Result<()> {
     cleanup_backup_inner(p, record, restoring, || Ok(()))
 }
@@ -552,14 +659,30 @@ fn rollback_install(p: &Paths, record: &Record, version_placed: bool) -> Result<
 /// Refuses conflicts, missing game files, an existing backup, a running game,
 /// invalid archive or I/O errors. Rollback failures retain the backup and are
 /// explicitly reported; never delete it without manual inspection.
+///
+/// `resolve_backup_mismatch` governs what happens when an adjacent `.original`
+/// backup already exists but does not match the DLL this install would back
+/// up: `false` reports [`ADJACENT_BACKUP_MISMATCH_MARKER`] so the caller can
+/// ask the user to decide; `true` (only ever passed after that explicit
+/// choice) quarantines the mismatched file under a hash-labelled name and
+/// proceeds. A backup that *does* match is always reused as-is.
 pub fn install(
     root: &Path,
     zip_path: &Path,
     entry: &ConvergenceEntry,
     consent: bool,
+    resolve_backup_mismatch: bool,
     running: impl Fn() -> std::result::Result<bool, String>,
 ) -> Result<()> {
-    install_inner(root, zip_path, entry, consent, running, || Ok(()))
+    install_inner(
+        root,
+        zip_path,
+        entry,
+        consent,
+        resolve_backup_mismatch,
+        running,
+        || Ok(()),
+    )
 }
 
 fn install_inner(
@@ -567,6 +690,7 @@ fn install_inner(
     zip_path: &Path,
     entry: &ConvergenceEntry,
     consent: bool,
+    resolve_backup_mismatch: bool,
     running: impl Fn() -> std::result::Result<bool, String>,
     after_vivox: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -575,6 +699,7 @@ fn install_inner(
         zip_path,
         entry,
         consent,
+        resolve_backup_mismatch,
         running,
         None,
         || Ok(()),
@@ -586,6 +711,8 @@ fn install_inner(
 /// current, strictly verified manifest entry. The entry must come from a fresh
 /// successful `Manifest::load_and_verify`, never from historical evidence.
 /// The trusted root must come from the caller, not from the evidence.
+///
+/// See [`install`] for `resolve_backup_mismatch`.
 pub fn install_with_evidence(
     root: &Path,
     zip_path: &Path,
@@ -593,6 +720,7 @@ pub fn install_with_evidence(
     evidence: &ConvergenceInstallationEvidence,
     trust_root: &TrustRoot,
     consent: bool,
+    resolve_backup_mismatch: bool,
     running: impl Fn() -> std::result::Result<bool, String>,
 ) -> Result<()> {
     let historical = evidence
@@ -611,6 +739,7 @@ pub fn install_with_evidence(
         zip_path,
         current_entry,
         consent,
+        resolve_backup_mismatch,
         running,
         Some(&bytes),
         || Ok(()),
@@ -623,6 +752,7 @@ fn install_transaction(
     zip_path: &Path,
     entry: &ConvergenceEntry,
     consent: bool,
+    resolve_backup_mismatch: bool,
     running: impl Fn() -> std::result::Result<bool, String>,
     evidence: Option<&[u8]>,
     before_evidence: impl FnOnce() -> Result<()>,
@@ -638,11 +768,6 @@ fn install_transaction(
     {
         return Err(ConvergenceError::Conflict(
             "backup or evidence recovery file already exists; restore or inspect it first".into(),
-        ));
-    }
-    if exists(&original_path(&p.vivox))? || exists(&original_path(&p.version))? {
-        return Err(ConvergenceError::Conflict(
-            "an adjacent .original backup already exists; preserve and inspect it first".into(),
         ));
     }
     let original_vivox = file_hash(&p.vivox)?;
@@ -677,6 +802,37 @@ fn install_transaction(
     } else {
         None
     };
+    // Resolve (or report, for the caller to ask the user) any adjacent
+    // `.original` backup before downloading/packaging anything, so a decision
+    // is never requested after unnecessary network/CPU work, and so no partial
+    // transaction state exists if the user has not yet chosen how to proceed.
+    // A backup already known-good per the signed allowlist is never flagged,
+    // even if it differs from the DLL currently live on disk (e.g. a different
+    // approved build than what happens to be installed right now).
+    let vivox_is_approved = |hash: &str| {
+        entry
+            .approved_original_vivox_sha256
+            .iter()
+            .any(|d| d.to_string() == hash)
+    };
+    let version_is_approved = |hash: &str| {
+        entry
+            .approved_version_dll_sha256
+            .iter()
+            .any(|d| d.to_string() == hash)
+    };
+    resolve_adjacent_backup(
+        &p.vivox,
+        Some(&original_vivox),
+        vivox_is_approved,
+        resolve_backup_mismatch,
+    )?;
+    resolve_adjacent_backup(
+        &p.version,
+        original_version.as_deref(),
+        version_is_approved,
+        resolve_backup_mismatch,
+    )?;
     let (version, vivox) = package(zip_path, entry)?;
     game_closed(&running)?;
     fs::create_dir(&p.backup)?;
@@ -745,11 +901,10 @@ fn install_transaction(
                 "backup changed during install".into(),
             ));
         }
-        create_original_copy(&p.vivox, &record.original_vivox)?;
-        vivox_copy_created = true;
+        vivox_copy_created =
+            create_original_copy(&p.vivox, &record.original_vivox, vivox_is_approved)?;
         if let Some(expected) = &record.original_version {
-            create_original_copy(&p.version, expected)?;
-            version_copy_created = true;
+            version_copy_created = create_original_copy(&p.version, expected, version_is_approved)?;
         }
         if file_hash(&p.vivox)? != record.original_vivox {
             return Err(ConvergenceError::Conflict(
@@ -983,23 +1138,36 @@ fn validated_record(p: &Paths, entry: &ConvergenceEntry, with_evidence: bool) ->
         None => {}
     }
     if record.format >= 3 {
-        if file_hash(&original_path(&p.vivox))? != record.original_vivox {
+        let adjacent_vivox = file_hash(&original_path(&p.vivox))?;
+        if !entry
+            .approved_original_vivox_sha256
+            .iter()
+            .any(|d| d.to_string() == adjacent_vivox)
+        {
             return Err(ConvergenceError::Conflict(
                 "adjacent Vivox backup was modified".into(),
             ));
         }
         match &record.original_version {
-            Some(hash) if file_hash(&original_path(&p.version))? != *hash => {
-                return Err(ConvergenceError::Conflict(
-                    "adjacent version.dll backup was modified".into(),
-                ));
+            Some(_) => {
+                let adjacent_version = file_hash(&original_path(&p.version))?;
+                if adjacent_version != entry.version_dll_sha256.to_string()
+                    && !entry
+                        .approved_version_dll_sha256
+                        .iter()
+                        .any(|d| d.to_string() == adjacent_version)
+                {
+                    return Err(ConvergenceError::Conflict(
+                        "adjacent version.dll backup was modified".into(),
+                    ));
+                }
             }
             None if exists(&original_path(&p.version))? => {
                 return Err(ConvergenceError::Conflict(
                     "unexpected adjacent version.dll backup".into(),
                 ));
             }
-            _ => {}
+            None => {}
         }
     }
     for item in fs::read_dir(&p.backup)? {
@@ -1179,9 +1347,19 @@ fn restore_transaction(
     }
     if record.format >= 3 {
         let cleanup = (|| -> Result<()> {
-            remove_if_hash(&original_path(&p.vivox), &record.original_vivox)?;
+            remove_if_hash_or_approved(&original_path(&p.vivox), &record.original_vivox, |hash| {
+                entry
+                    .approved_original_vivox_sha256
+                    .iter()
+                    .any(|d| d.to_string() == hash)
+            })?;
             if let Some(expected) = &record.original_version {
-                remove_if_hash(&original_path(&p.version), expected)?;
+                remove_if_hash_or_approved(&original_path(&p.version), expected, |hash| {
+                    entry
+                        .approved_version_dll_sha256
+                        .iter()
+                        .any(|d| d.to_string() == hash)
+                })?;
             }
             Ok(())
         })();
