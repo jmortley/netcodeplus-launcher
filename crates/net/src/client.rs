@@ -59,9 +59,11 @@ impl Client {
     /// Build a client for requests carrying account credentials. It requires
     /// HTTPS, refuses redirects, and uses a bounded request timeout.
     pub fn credential_client() -> Result<Self> {
-        let mut config = ClientConfig::default();
-        config.request_timeout = Duration::from_secs(15);
-        config.connect_timeout = Duration::from_secs(5);
+        let config = ClientConfig {
+            request_timeout: Duration::from_secs(15),
+            connect_timeout: Duration::from_secs(5),
+            ..ClientConfig::default()
+        };
         Self::build(config, true)
     }
 
