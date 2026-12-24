@@ -85,37 +85,56 @@ fn canonical_account_id(id: &str) -> Option<String> {
 }
 
 fn parse_friends(body: &str, own_id: &str) -> Result<Vec<FriendRecord>, String> {
-    let records: Vec<FriendRecordWire> =
+    let records: Vec<serde_json::Value> =
         serde_json::from_str(body).map_err(|_| "Invalid friends response".to_string())?;
     if records.len() > MAX_FRIENDS {
         return Err("Too many friends in master-server response".into());
     }
     let mut seen = HashSet::new();
-    records
-        .into_iter()
-        .map(|record| {
-            let account_id = canonical_account_id(&record.account_id)
-                .ok_or_else(|| "Invalid friend account ID".to_string())?;
-            if account_id == own_id || !seen.insert(account_id.clone()) {
-                return Err("Duplicate or self friend account ID".into());
+    let mut ambiguous = HashSet::new();
+    let mut friends = Vec::new();
+    for value in records {
+        let Ok(record) = serde_json::from_value::<FriendRecordWire>(value) else {
+            eprintln!("Ignoring malformed friend record");
+            continue;
+        };
+        let Some(account_id) = canonical_account_id(&record.account_id) else {
+            eprintln!("Ignoring invalid friend account ID");
+            continue;
+        };
+        if account_id == own_id {
+            eprintln!("Ignoring self friend record");
+            continue;
+        }
+        if !seen.insert(account_id.clone()) {
+            eprintln!("Ignoring duplicate friend record");
+            ambiguous.insert(account_id);
+            continue;
+        }
+        let status = match record.status.as_str() {
+            "ACCEPTED" => FriendStatus::Accepted,
+            "PENDING" => FriendStatus::Pending,
+            _ => {
+                eprintln!("Ignoring friend with unknown relationship status");
+                continue;
             }
-            let status = match record.status.as_str() {
-                "ACCEPTED" => FriendStatus::Accepted,
-                "PENDING" => FriendStatus::Pending,
-                _ => return Err("Unknown friend relationship status".into()),
-            };
-            let direction = match record.direction.as_str() {
-                "INBOUND" => FriendDirection::Inbound,
-                "OUTBOUND" => FriendDirection::Outbound,
-                _ => return Err("Unknown friend relationship direction".into()),
-            };
-            Ok(FriendRecord {
-                account_id,
-                status,
-                direction,
-            })
-        })
-        .collect()
+        };
+        let direction = match record.direction.as_str() {
+            "INBOUND" => FriendDirection::Inbound,
+            "OUTBOUND" => FriendDirection::Outbound,
+            _ => {
+                eprintln!("Ignoring friend with unknown relationship direction");
+                continue;
+            }
+        };
+        friends.push(FriendRecord {
+            account_id,
+            status,
+            direction,
+        });
+    }
+    friends.retain(|friend| !ambiguous.contains(&friend.account_id));
+    Ok(friends)
 }
 
 fn parse_account_names(
@@ -129,24 +148,39 @@ fn parse_account_names(
         display_name: String,
     }
 
-    let accounts: Vec<AccountInfoWire> =
+    let accounts: Vec<serde_json::Value> =
         serde_json::from_str(body).map_err(|_| "Invalid account response".to_string())?;
     let expected: HashSet<&str> = requested
         .iter()
         .map(|record| record.account_id.as_str())
         .collect();
     let mut names = HashMap::new();
-    for account in accounts {
-        let id = canonical_account_id(&account.id)
-            .ok_or_else(|| "Invalid account lookup ID".to_string())?;
+    let mut ambiguous = HashSet::new();
+    for value in accounts {
+        let Ok(account) = serde_json::from_value::<AccountInfoWire>(value) else {
+            eprintln!("Ignoring malformed account lookup result");
+            continue;
+        };
+        let Some(id) = canonical_account_id(&account.id) else {
+            eprintln!("Ignoring invalid account lookup ID");
+            continue;
+        };
         let name = account.display_name;
         if !expected.contains(id.as_str())
             || name.trim().is_empty()
             || name.len() > 256
             || name.chars().any(char::is_control)
-            || names.insert(id, name).is_some()
         {
-            return Err("Invalid or duplicate account lookup result".into());
+            eprintln!("Ignoring invalid or unrequested account lookup result");
+            continue;
+        }
+        if ambiguous.contains(&id) {
+            continue;
+        }
+        if names.insert(id.clone(), name).is_some() {
+            eprintln!("Ignoring duplicate account lookup result");
+            names.remove(&id);
+            ambiguous.insert(id);
         }
     }
     if names.len() != expected.len() {
@@ -449,19 +483,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_self_duplicate_and_malformed_friend_records() {
-        let self_record =
-            format!(r#"[{{"accountId":"{OWN}","status":"ACCEPTED","direction":"INBOUND"}}]"#);
-        assert!(parse_friends(&self_record, OWN).is_err());
-        let duplicate = format!(
-            r#"[{{"accountId":"{FRIEND}","status":"PENDING","direction":"INBOUND"}},{{"accountId":"{FRIEND}","status":"PENDING","direction":"OUTBOUND"}}]"#
+    fn skips_self_duplicate_and_malformed_friend_records() {
+        let other = "00000000000000000000000000000004";
+        let body = format!(
+            r#"[{{"accountId":"{OWN}","status":"ACCEPTED","direction":"INBOUND"}},{{"accountId":"{FRIEND}","status":"PENDING","direction":"INBOUND"}},{{"accountId":"{FRIEND}","status":"ACCEPTED","direction":"OUTBOUND"}},{{"accountId":"bad","status":"ACCEPTED","direction":"INBOUND"}},{{"accountId":"{other}","status":"ACCEPTED","direction":"INBOUND"}},{{}}]"#
         );
-        assert!(parse_friends(&duplicate, OWN).is_err());
-        assert!(parse_friends(
-            r#"[{"accountId":"bad","status":"ACCEPTED","direction":"INBOUND"}]"#,
-            OWN
-        )
-        .is_err());
+        let friends = parse_friends(&body, OWN).unwrap();
+        assert_eq!(friends.len(), 1);
+        assert_eq!(friends[0].account_id, other);
     }
 
     #[test]
@@ -477,11 +506,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(names[FRIEND], "Player One");
-        assert!(parse_account_names(
-            r#"[{"id":"00000000000000000000000000000003","displayName":"Other"}]"#,
-            &records
+        let names = parse_account_names(
+            &format!(r#"[{{"id":"00000000000000000000000000000003","displayName":"Other"}},{{"id":"bad"}},{{"id":"{FRIEND}","displayName":"Player One"}}]"#),
+            &records,
+        ).unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[FRIEND], "Player One");
+        let duplicates = parse_account_names(
+            &format!(
+                r#"[{{"id":"{FRIEND}","displayName":"A"}},{{"id":"{FRIEND}","displayName":"B"}}]"#
+            ),
+            &records,
         )
-        .is_err());
+        .unwrap();
+        assert!(duplicates.is_empty());
     }
 
     #[test]
