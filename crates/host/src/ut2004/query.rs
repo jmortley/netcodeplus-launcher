@@ -11,6 +11,9 @@ use serde::Serialize;
 const TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long to wait for more of the player list, which can come in parts.
 const LIST_TIMEOUT: Duration = Duration::from_millis(500);
+/// Most players read from one server. No UT2004 server holds this many, so
+/// one that tells of more is not believed past it.
+const MAX_ROSTER: usize = 128;
 
 /// One player on a server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,9 +104,8 @@ fn ask_roster(socket: &UdpSocket, players: u32, roster: &mut Roster) -> io::Resu
     socket.set_read_timeout(Some(LIST_TIMEOUT))?;
     let started = Instant::now();
     let mut buf = [0; 4096];
-    while roster.list.len() < usize::try_from(players).unwrap_or(usize::MAX)
-        && started.elapsed() < TIMEOUT
-    {
+    let wanted = usize::try_from(players).map_or(MAX_ROSTER, |n| n.min(MAX_ROSTER));
+    while roster.list.len() < wanted && started.elapsed() < TIMEOUT {
         let len = socket.recv(&mut buf)?;
         read_roster(&buf[..len], roster);
     }
@@ -125,6 +127,8 @@ fn read_roster(reply: &[u8], roster: &mut Roster) {
             (0, "Red Team Score") => roster.red = Some(score),
             (0, "Blue Team Score") => roster.blue = Some(score),
             (0, _) => {}
+            // Full: the team scores, which come last, are still read.
+            _ if roster.list.len() >= MAX_ROSTER => {}
             _ => roster.list.push(Player {
                 name,
                 score,
@@ -314,6 +318,35 @@ mod tests {
         for len in 0..reply.len() {
             read_roster(&reply[..len], &mut Roster::default());
         }
+    }
+
+    #[test]
+    fn a_server_cannot_fill_the_list_without_end() {
+        let entry = |id: u32, name: &[u8], score: i32| {
+            let mut v = id.to_le_bytes().to_vec();
+            v.extend(text(name));
+            v.extend(40u32.to_le_bytes());
+            v.extend(score.to_le_bytes());
+            v.extend(0u32.to_le_bytes());
+            v
+        };
+        let mut roster = Roster::default();
+        // More parts than any real server sends, each full of players.
+        for part in 0..20u32 {
+            let mut reply = vec![0x80, 0, 0, 0, 2];
+            for n in 0..20 {
+                reply.extend(entry(part * 20 + n + 1, b"x", 1));
+            }
+            read_roster(&reply, &mut roster);
+        }
+        assert_eq!(roster.list.len(), MAX_ROSTER);
+        // The scores at the end of a full list still count.
+        let mut reply = vec![0x80, 0, 0, 0, 2];
+        reply.extend(entry(999, b"late", 1));
+        reply.extend(entry(0, b"Red Team Score", 3));
+        read_roster(&reply, &mut roster);
+        assert_eq!(roster.list.len(), MAX_ROSTER);
+        assert_eq!(roster.red, Some(3));
     }
 
     /// Asks a real server: `cargo test -- --ignored`, with its address in

@@ -229,6 +229,7 @@ pub fn run() {
             ut2004::ut2004_apply_preset,
             #[cfg(feature = "ut2004")]
             ut2004::ut2004_set_mouse,
+            #[cfg(feature = "ut2004")]
             ut2004::ut2004_set_full_screen,
             #[cfg(feature = "ut2004")]
             ut2004::ut2004_import_preview,
