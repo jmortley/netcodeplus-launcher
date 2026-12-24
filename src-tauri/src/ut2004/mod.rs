@@ -44,13 +44,13 @@ const BUILT_IN: &str = include_str!("built_in.json");
 /// like every URL; the signatures are the gate.
 const MANIFEST_URL: &str = "https://tampro.ut2k4.com/launcher/files/manifest.json";
 
-/// The manifest's minisign public key (second line of the `.pub` file).
-/// Empty until the UT2004 publisher has made one: see
-/// `docs/UT2004-PUBLISHING.md`.
-const PUBLIC_KEY_B64: &str = "";
+/// The manifest's minisign public key (second line of the `.pub` file). The
+/// UT2004 publisher holds the secret half: see `docs/UT2004-PUBLISHING.md`.
+const PUBLIC_KEY_B64: &str = "RWRy3y2oI01ZGKCdDuA+y3Xdu4gGga4I6wCBUhmqxdJkNaCk7Nj2GNYu";
 
-/// The manifest's SLH-DSA-SHA2-256s public key. Empty like the other.
-const SLH_DSA_PUBLIC_KEY_B64: &str = "";
+/// The manifest's SLH-DSA-SHA2-256s public key.
+const SLH_DSA_PUBLIC_KEY_B64: &str =
+    "eHBUh4SpJ35r1l/0lILzCQgXPebiSCdINmS5GN4SrBUYTe3JZDGbNjfZPsHMLQIQGw0RBJXqv/FNc7nnkP58VQ==";
 
 /// The public server list of 333networks' UT2004 master server. Volunteers
 /// run it, so it is fetched at most once per [`LIST_FOR`].
