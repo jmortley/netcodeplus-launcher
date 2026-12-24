@@ -74,3 +74,9 @@ windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp
 
 [dev-dependencies]
 ncp-manifest = { path = "../manifest" }
+base64 = { workspace = true }
+chrono = { workspace = true }
+fips205 = { workspace = true }
+minisign = { workspace = true }
+minisign-verify = { workspace = true }
+rand_core = { workspace = true }

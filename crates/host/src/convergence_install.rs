@@ -445,7 +445,7 @@ fn cleanup_backup_inner(
     restoring: bool,
     after_evidence_removal: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let with_evidence = matches!(record.format, 2 | 4);
+    let with_evidence = record.format == 4;
     // Never delete recovery material before detecting unknown contents, including
     // reserved names that cannot belong to this transaction's current phase.
     for item in fs::read_dir(&p.backup)? {
@@ -922,11 +922,8 @@ fn validated_record(p: &Paths, entry: &ConvergenceEntry, with_evidence: bool) ->
     } else {
         None
     };
-    if !(if with_evidence {
-        matches!(record.format, 2 | 4)
-    } else {
-        matches!(record.format, 1 | 3)
-    }) || record.evidence_sha256 != evidence_hash
+    if record.format != if with_evidence { 4 } else { 3 }
+        || record.evidence_sha256 != evidence_hash
         || record.archive != entry.sha256.to_string()
         || record.installed_version != entry.version_dll_sha256.to_string()
         || record.installed_vivox != entry.vivox_dll_sha256.to_string()
@@ -983,25 +980,23 @@ fn validated_record(p: &Paths, entry: &ConvergenceEntry, with_evidence: bool) ->
         }
         None => {}
     }
-    if record.format >= 3 {
-        if file_hash(&original_path(&p.vivox))? != record.original_vivox {
+    if file_hash(&original_path(&p.vivox))? != record.original_vivox {
+        return Err(ConvergenceError::Conflict(
+            "adjacent Vivox backup was modified".into(),
+        ));
+    }
+    match &record.original_version {
+        Some(hash) if file_hash(&original_path(&p.version))? != *hash => {
             return Err(ConvergenceError::Conflict(
-                "adjacent Vivox backup was modified".into(),
+                "adjacent version.dll backup was modified".into(),
             ));
         }
-        match &record.original_version {
-            Some(hash) if file_hash(&original_path(&p.version))? != *hash => {
-                return Err(ConvergenceError::Conflict(
-                    "adjacent version.dll backup was modified".into(),
-                ));
-            }
-            None if exists(&original_path(&p.version))? => {
-                return Err(ConvergenceError::Conflict(
-                    "unexpected adjacent version.dll backup".into(),
-                ));
-            }
-            _ => {}
+        None if exists(&original_path(&p.version))? => {
+            return Err(ConvergenceError::Conflict(
+                "unexpected adjacent version.dll backup".into(),
+            ));
         }
+        _ => {}
     }
     for item in fs::read_dir(&p.backup)? {
         let name = item?.file_name();
@@ -1178,19 +1173,21 @@ fn restore_transaction(
             }),
         };
     }
-    if record.format >= 3 {
-        let cleanup = (|| -> Result<()> {
-            remove_if_hash(&original_path(&p.vivox), &record.original_vivox)?;
-            if let Some(expected) = &record.original_version {
-                remove_if_hash(&original_path(&p.version), expected)?;
-            }
-            Ok(())
-        })();
-        cleanup.map_err(|error| ConvergenceError::RestoreCleanup {
-            cause: error.to_string(),
-        })?;
-    }
+    let cleanup = (|| -> Result<()> {
+        remove_if_hash(&original_path(&p.vivox), &record.original_vivox)?;
+        if let Some(expected) = &record.original_version {
+            remove_if_hash(&original_path(&p.version), expected)?;
+        }
+        Ok(())
+    })();
+    cleanup.map_err(|error| ConvergenceError::RestoreCleanup {
+        cause: error.to_string(),
+    })?;
     cleanup_backup(&p, &record, true).map_err(|error| ConvergenceError::RestoreCleanup {
         cause: error.to_string(),
     })
 }
+
+#[cfg(test)]
+#[path = "convergence_install_tests.rs"]
+mod tests;

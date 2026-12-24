@@ -2754,14 +2754,19 @@ dependencies = [
 name = "ncp-host"
 version = "1.10.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
+ "fips205",
  "hadris-iso",
  "lnk",
  "md-5",
+ "minisign",
+ "minisign-verify",
  "mslnk",
  "ncp-manifest",
  "ncp-planner",
+ "rand_core 0.6.4",
  "semver",
  "serde",
  "serde_json",
