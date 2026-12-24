@@ -1,6 +1,6 @@
-//! Dormant helpers for the proposed isolated Convergence DLL contract.
+//! Helpers for the separate opt-in Convergence voice launch path.
 //!
-//! None are wired into the launch path. A compatible DLL must first be
+//! Activation requires verified service configuration and an approved DLL
 //! identified by a verified signed offer and installation.
 
 use ncp_manifest::Sha256Digest;
@@ -30,6 +30,40 @@ pub(crate) fn service_configuration_verified() -> bool {
     SERVICE_CONFIGURATION_VERIFIED
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnrollmentError {
+    SignedOut,
+    CodeMint,
+    AccountUnavailable,
+    InvalidCode,
+    ClientUnavailable,
+    RequestFailed,
+    InvalidClock,
+    InvalidResponse,
+    InvalidTicket,
+    InvalidRelayKey,
+    InvalidCredentials,
+}
+
+impl EnrollmentError {
+    pub(crate) fn warning(self) -> String {
+        let reason = match self {
+            Self::SignedOut => "sign in to enroll",
+            Self::CodeMint => "could not obtain an enrollment code",
+            Self::AccountUnavailable => "account ID unavailable or invalid",
+            Self::InvalidCode => "invalid enrollment code",
+            Self::ClientUnavailable => "enrollment client unavailable",
+            Self::RequestFailed => "enrollment request failed",
+            Self::InvalidClock => "system clock is invalid",
+            Self::InvalidResponse => "invalid enrollment response",
+            Self::InvalidTicket => "invalid enrollment ticket",
+            Self::InvalidRelayKey => "missing or invalid relay key",
+            Self::InvalidCredentials => "invalid or expired enrollment credentials",
+        };
+        format!("Convergence voice is disabled: {reason}. This game will launch without voice.")
+    }
+}
+
 /// Mint and redeem the enrollment code before minting the game's distinct code.
 /// Enrollment failure is deliberately nonfatal; the game code is still minted.
 #[allow(dead_code)]
@@ -37,16 +71,16 @@ pub(crate) async fn prepare_codes<M, MF, E, EF, T>(
     access_token: &str,
     mut mint: M,
     enroll: E,
-) -> Result<(String, Option<T>), String>
+) -> Result<(String, Result<T, EnrollmentError>), String>
 where
     M: FnMut(String) -> MF,
     MF: std::future::Future<Output = Result<String, String>>,
     E: FnOnce(String) -> EF,
-    EF: std::future::Future<Output = Result<T, String>>,
+    EF: std::future::Future<Output = Result<T, EnrollmentError>>,
 {
     let voice = match mint(access_token.to_owned()).await {
-        Ok(code) => enroll(code).await.ok(),
-        Err(_) => None,
+        Ok(code) => enroll(code).await,
+        Err(_) => Err(EnrollmentError::CodeMint),
     };
     let game = mint(access_token.to_owned()).await?;
     Ok((game, voice))
@@ -57,14 +91,14 @@ pub(crate) async fn prepare_with_refresh<R, RF, M, MF, E, EF, T>(
     refresh: R,
     mint: M,
     enroll: E,
-) -> Result<(String, Option<T>), String>
+) -> Result<(String, Result<T, EnrollmentError>), String>
 where
     R: FnOnce() -> RF,
     RF: std::future::Future<Output = Result<String, String>>,
     M: FnMut(String) -> MF,
     MF: std::future::Future<Output = Result<String, String>>,
     E: FnOnce(String) -> EF,
-    EF: std::future::Future<Output = Result<T, String>>,
+    EF: std::future::Future<Output = Result<T, EnrollmentError>>,
 {
     let access_token = refresh().await?;
     prepare_codes(&access_token, mint, enroll).await
@@ -108,35 +142,37 @@ fn parse_enrollment(
     response: &str,
     account: &[u8; 16],
     now: u64,
-) -> Result<[u8; BLOB_LENGTH], &'static str> {
+) -> Result<[u8; BLOB_LENGTH], EnrollmentError> {
     let parsed: EnrollmentResponse =
-        serde_json::from_str(response).map_err(|_| "invalid enrollment response")?;
-    let ticket = decode_hex::<TICKET_LENGTH>(&parsed.ticket).ok_or("invalid enrollment ticket")?;
-    let key = decode_hex::<KEY_LENGTH>(&parsed.relay_key).ok_or("missing or invalid relay key")?;
-    encode(&ticket, &key, account, now).map_err(|_| "invalid or expired enrollment credentials")
+        serde_json::from_str(response).map_err(|_| EnrollmentError::InvalidResponse)?;
+    let ticket =
+        decode_hex::<TICKET_LENGTH>(&parsed.ticket).ok_or(EnrollmentError::InvalidTicket)?;
+    let key =
+        decode_hex::<KEY_LENGTH>(&parsed.relay_key).ok_or(EnrollmentError::InvalidRelayKey)?;
+    encode(&ticket, &key, account, now).map_err(|_| EnrollmentError::InvalidCredentials)
 }
 
 // The endpoint used by the previous launcher implementation. Its deployed
-// configuration must be verified before wiring this into a launch path.
+// configuration must be verified before enabling the opt-in launch path.
 #[cfg(windows)]
 #[allow(dead_code)]
 pub(crate) async fn enroll(
     exchange_code: &str,
     account: &[u8; 16],
-) -> Result<[u8; BLOB_LENGTH], &'static str> {
+) -> Result<[u8; BLOB_LENGTH], EnrollmentError> {
     const ENROLL_URL: &str = "https://45-66-136-15.sslip.io/enroll";
     if exchange_code.is_empty() || exchange_code.len() > 256 {
-        return Err("invalid enrollment code");
+        return Err(EnrollmentError::InvalidCode);
     }
     let client =
-        ncp_net::Client::credential_client().map_err(|_| "enrollment client unavailable")?;
+        ncp_net::Client::credential_client().map_err(|_| EnrollmentError::ClientUnavailable)?;
     let body = serde_json::json!({"exchange_code": exchange_code}).to_string();
     let response = ncp_net::post_json(&client, ENROLL_URL, &[], body, 16 * 1024)
         .await
-        .map_err(|_| "enrollment request failed")?;
+        .map_err(|_| EnrollmentError::RequestFailed)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| "system clock is invalid")?
+        .map_err(|_| EnrollmentError::InvalidClock)?
         .as_secs();
     parse_enrollment(&response, account, now)
 }
@@ -488,7 +524,7 @@ mod tests {
                     assert_eq!(code, "code-1");
                     enroll_calls.lock().unwrap().push("enroll");
                     if should_fail {
-                        Err("unavailable".into())
+                        Err(EnrollmentError::RequestFailed)
                     } else {
                         Ok("voice")
                     }
@@ -499,11 +535,71 @@ mod tests {
                 result,
                 (
                     "code-3".into(),
-                    if should_fail { None } else { Some("voice") }
+                    if should_fail {
+                        Err(EnrollmentError::RequestFailed)
+                    } else {
+                        Ok("voice")
+                    }
                 )
             );
             assert_eq!(*calls.lock().unwrap(), ["mint", "enroll", "mint"]);
         }
+    }
+
+    #[test]
+    fn enrollment_warning_preserves_safe_reason_without_response_contents() {
+        let response = r#"{"ticket":"synthetic-ticket-secret","relay_key":"synthetic-key-secret"}"#;
+        let mut count = 0;
+        let (game, voice) = tauri::async_runtime::block_on(prepare_codes(
+            "synthetic-access-secret",
+            |_| {
+                count += 1;
+                async move { Ok(format!("code-{count}")) }
+            },
+            |_| async { parse_enrollment(response, &[0; 16], 0) },
+        ))
+        .unwrap();
+        assert_eq!(game, "code-2");
+        let warning = voice.unwrap_err().warning();
+        assert!(warning.contains("invalid enrollment ticket"));
+        assert!(warning.contains("launch without voice"));
+        for secret in [
+            "synthetic-ticket-secret",
+            "synthetic-key-secret",
+            "synthetic-access-secret",
+            "code-1",
+        ] {
+            assert!(!warning.contains(secret));
+        }
+    }
+
+    #[test]
+    fn failed_enrollment_code_mint_sanitizes_underlying_error() {
+        let mut count = 0;
+        let (game, voice) = tauri::async_runtime::block_on(prepare_codes(
+            "access-secret",
+            |_| {
+                count += 1;
+                let attempt = count;
+                async move {
+                    if attempt == 1 {
+                        Err("response with secret-token".into())
+                    } else {
+                        Ok("game-code".into())
+                    }
+                }
+            },
+            |_| async {
+                panic!("no enrollment without a code");
+                #[allow(unreachable_code)]
+                Ok::<(), EnrollmentError>(())
+            },
+        ))
+        .unwrap();
+        assert_eq!(game, "game-code");
+        let warning = voice.unwrap_err().warning();
+        assert!(warning.contains("could not obtain an enrollment code"));
+        assert!(!warning.contains("secret"));
     }
 
     #[test]
@@ -530,11 +626,11 @@ mod tests {
             move |code| async move {
                 assert_eq!(code, "code-2");
                 enroll_calls.lock().unwrap().push("redeem");
-                Ok::<_, String>("credential")
+                Ok::<_, EnrollmentError>("credential")
             },
         ))
         .unwrap();
-        assert_eq!(result, ("code-4".to_string(), Some("credential")));
+        assert_eq!(result, ("code-4".to_string(), Ok("credential")));
         assert_eq!(
             *calls.lock().unwrap(),
             ["refresh", "mint", "redeem", "mint"]
@@ -553,7 +649,7 @@ mod tests {
             |_| async {
                 panic!("must not enroll after refresh failure");
                 #[allow(unreachable_code)]
-                Ok::<(), String>(())
+                Ok::<(), EnrollmentError>(())
             },
         ));
         assert_eq!(result, Err("refresh failed".to_string()));
@@ -578,11 +674,11 @@ mod tests {
             |_| async {
                 panic!("must not enroll without a code");
                 #[allow(unreachable_code)]
-                Ok::<(), String>(())
+                Ok::<(), EnrollmentError>(())
             },
         ))
         .unwrap();
-        assert_eq!(result, ("game".into(), None));
+        assert_eq!(result, ("game".into(), Err(EnrollmentError::CodeMint)));
         assert_eq!(count, 2);
     }
 

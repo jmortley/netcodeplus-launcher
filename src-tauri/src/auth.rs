@@ -462,7 +462,7 @@ pub(crate) async fn prepare_voice_launch(
 ) -> Result<
     (
         Ut4LaunchAuth,
-        Option<[u8; crate::voice_session::BLOB_LENGTH]>,
+        Result<[u8; crate::voice_session::BLOB_LENGTH], crate::voice_session::EnrollmentError>,
     ),
     String,
 > {
@@ -480,10 +480,9 @@ pub(crate) async fn prepare_voice_launch(
             voice_refresh_access,
             |access| async move { mint_exchange(&access).await },
             |code| async move {
-                let account = account.ok_or_else(|| "account id unavailable".to_string())?;
-                crate::voice_session::enroll(&code, &account)
-                    .await
-                    .map_err(str::to_string)
+                let account =
+                    account.ok_or(crate::voice_session::EnrollmentError::AccountUnavailable)?;
+                crate::voice_session::enroll(&code, &account).await
             },
         )
         .await?;

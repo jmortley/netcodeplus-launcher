@@ -66,24 +66,24 @@ pub async fn launch_game_with_voice(
         }
         credentials
     } else {
-        None
+        Err(crate::voice_session::EnrollmentError::SignedOut)
     };
-    let lease = if let Some(mut data) = credentials {
-        let result = create_session_file(&data);
-        data.fill(0);
-        match result {
-            Ok(lease) => Some(lease),
-            Err(reason) => {
-                warning = Some(format!("Convergence voice is disabled: {reason}"));
-                None
+    let lease = match credentials {
+        Ok(mut data) => {
+            let result = create_session_file(&data);
+            data.fill(0);
+            match result {
+                Ok(lease) => Some(lease),
+                Err(reason) => {
+                    warning = Some(format!("Convergence voice is disabled: {reason}"));
+                    None
+                }
             }
         }
-    } else {
-        warning = Some(
-            "Convergence voice could not be enrolled; this game will launch with voice disabled."
-                .to_string(),
-        );
-        None
+        Err(reason) => {
+            warning = Some(reason.warning());
+            None
+        }
     };
     let mut command = Command::new(&install.executable);
     command
