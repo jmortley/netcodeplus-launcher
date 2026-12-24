@@ -16,6 +16,8 @@ mod presence;
 mod servers;
 mod trust_root;
 mod updates;
+#[cfg(feature = "ut2004")]
+mod ut2004;
 #[cfg(feature = "ut99")]
 mod ut99;
 mod webview2;
@@ -26,6 +28,12 @@ mod webview2;
 #[tauri::command]
 fn ut99_enabled() -> bool {
     cfg!(all(feature = "ut99", windows))
+}
+
+/// Whether this build carries the UT2004 tab: Windows only, like the UT99 one.
+#[tauri::command]
+fn ut2004_enabled() -> bool {
+    cfg!(all(feature = "ut2004", windows))
 }
 
 pub use elevated::{run_elevated_install, run_elevated_install_openal, run_elevated_install_ut4ac};
@@ -208,6 +216,52 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ut99_enabled,
+            ut2004_enabled,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_status,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_refresh,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_choose,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_set_options,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_apply_preset,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_set_mouse,
+            ut2004::ut2004_set_full_screen,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_import_preview,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_import_apply,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_restore,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_install_patch,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_undo_patch,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_install_content,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_cancel,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_launch,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_servers,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_community,
+            #[cfg(feature = "ut2004")]
+            ut2004::ut2004_open_folder,
+            #[cfg(feature = "ut2004")]
+            ut2004::pug::ut2004_set_token,
+            #[cfg(feature = "ut2004")]
+            ut2004::pug::ut2004_pug_action,
+            #[cfg(feature = "ut2004")]
+            ut2004::pug::ut2004_pug_status,
+            #[cfg(feature = "ut2004")]
+            ut2004::pug::ut2004_pug_ready,
+            #[cfg(feature = "ut2004")]
+            ut2004::pug::ut2004_pug_queues,
             #[cfg(feature = "ut99")]
             ut99::log::ut99_log_error,
             #[cfg(feature = "ut99")]

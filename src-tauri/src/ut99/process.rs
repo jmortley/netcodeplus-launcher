@@ -21,7 +21,7 @@ const GAME_EXE: &str = "UnrealTournament.exe";
 
 /// One running process, as far as the probe needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Running {
+pub(crate) struct Running {
     /// The process name the system reports (Windows drops `.exe` for some).
     pub name: String,
     /// The program's path; `None` when it can't be read.
@@ -29,7 +29,7 @@ pub(super) struct Running {
 }
 
 /// The processes running now, with their program paths. Local only.
-pub(super) fn processes() -> Vec<Running> {
+pub(crate) fn processes() -> Vec<Running> {
     use sysinfo::{ProcessRefreshKind, System, UpdateKind};
     let mut sys = System::new();
     sys.refresh_processes_specifics(ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet));

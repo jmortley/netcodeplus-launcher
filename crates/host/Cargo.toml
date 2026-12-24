@@ -24,6 +24,9 @@ ut99 = [
     "dep:md-5",
     "windows-sys/Win32_Graphics_Gdi",
 ]
+# Unreal Tournament 2004 support (`ut2004`). Reuses the UT99 modules' ini
+# editor, verified file reads and commit helpers, so it turns those on too.
+ut2004 = ["ut99", "ncp-manifest/ut2004"]
 
 [dependencies]
 ncp-planner = { path = "../planner" }

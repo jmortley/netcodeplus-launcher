@@ -44,6 +44,8 @@ pub mod shortcut;
 pub mod state;
 pub mod stray;
 pub mod swap;
+#[cfg(feature = "ut2004")]
+pub mod ut2004;
 #[cfg(feature = "ut99")]
 pub mod ut99;
 mod zip_safety;
