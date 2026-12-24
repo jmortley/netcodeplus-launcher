@@ -338,6 +338,7 @@ pub fn run() {
             commands::ut4stats_search,
             commands::ut4stats_summary,
             commands::ut4stats_trends,
+            commands::ut4stats_wrapped,
             commands::launcher_news,
             commands::list_servers,
             servers::list_servers_with_recent,

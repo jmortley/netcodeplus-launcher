@@ -3213,6 +3213,7 @@ async function loadAll() {
     void renderLauncherUpdate();
     void renderLauncherCleanup();
     void renderNews();
+    void initWrapped();
     void renderAnnouncements();
     void renderGameInstall();
     void loadStatusData();
@@ -7159,6 +7160,264 @@ async function renderNews() {
     </div>`;
 }
 
+// ---- year in review ("Wrapped") ---------------------------------------------
+// A yearly recap from ut4stats.com's public /api/player_wrapped/ and
+// /api/community_wrapped/ endpoints (the `ut4stats_wrapped` command). The site
+// sends finished cards — a label, a formatted value, an optional second line and
+// an optional ut4stats link — so the wording, the cards shown and their order can
+// change without a launcher release; this only lays them out. Everything from the
+// site is escaped, and a link is honoured only as a plain path on ut4stats.com.
+// The tab stays hidden until the site reports a recap exists.
+
+interface WrappedRow {
+  rank?: unknown;
+  name?: unknown;
+  value?: unknown;
+  href?: unknown;
+}
+interface WrappedCard {
+  label?: unknown;
+  value?: unknown;
+  sub?: unknown;
+  href?: unknown;
+  rows?: WrappedRow[];
+}
+interface WrappedSection {
+  title?: unknown;
+  accent?: unknown;
+  cards?: WrappedCard[];
+}
+interface WrappedRecap {
+  available?: boolean;
+  year?: number | null;
+  years?: unknown;
+  title?: unknown;
+  subtitle?: unknown;
+  sections?: WrappedSection[];
+}
+
+const wrappedPanel = document.getElementById("wrapped-panel")!;
+const wrappedTeaser = document.getElementById("wrapped-teaser")!;
+const WRAPPED_ACCENTS = new Set(["gold", "blue", "red", "green", "purple", "teal"]);
+const WRAPPED_ID = /^[0-9a-f]{32}$/i;
+const WRAPPED_PATH = /^\/[A-Za-z0-9_\-./]*$/;
+
+const wrapped = {
+  tab: "you" as "you" | "community",
+  year: null as number | null, // null = the newest year the site has
+  years: [] as number[],
+  community: null as WrappedRecap | null,
+  player: null as WrappedRecap | null,
+  loading: false,
+  error: "",
+  seq: 0, // drops the answer of a load that a newer one has replaced
+};
+
+// The player's own recap is keyed by their UT4 account id — the id ut4stats
+// records matches under. Falls back to the profile linked on the Stats tab.
+function wrappedPlayerIds(): string[] {
+  const ids = [state.ut4?.logged_in ? state.ut4.account_id : null, state.linkedId]
+    .filter((id): id is string => !!id && WRAPPED_ID.test(id))
+    .map((id) => id.toLowerCase());
+  return Array.from(new Set(ids));
+}
+
+async function fetchWrapped(playerid: string | null, year: number | null): Promise<WrappedRecap> {
+  const data: unknown = JSON.parse(await invoke<string>("ut4stats_wrapped", { playerid, year }));
+  return data && typeof data === "object" ? (data as WrappedRecap) : { available: false };
+}
+
+function wrappedPlain(value: unknown): string {
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+}
+
+function wrappedText(value: unknown): string {
+  return escape(wrappedPlain(value));
+}
+
+// A recap link is a path on ut4stats.com and nothing else; the site cannot
+// send the launcher to another host.
+function wrappedLink(href: unknown): string {
+  return typeof href === "string" && WRAPPED_PATH.test(href) && !href.startsWith("//") && !href.includes("..")
+    ? `https://ut4stats.com${href}`
+    : "";
+}
+
+function wrappedCardHtml(card: WrappedCard): string {
+  const label = wrappedText(card.label);
+  const sub = wrappedText(card.sub);
+  const subHtml = sub ? `<div class="wr-sub">${sub}</div>` : "";
+  if (Array.isArray(card.rows)) {
+    const rows = card.rows
+      .slice(0, 10)
+      .map((row) => {
+        const url = wrappedLink(row.href);
+        const name = wrappedText(row.name);
+        return `<li><span class="wr-rank">${wrappedText(row.rank)}</span>${
+          url
+            ? `<button type="button" class="wr-name wr-link" data-extlink="${url}">${name}</button>`
+            : `<span class="wr-name">${name}</span>`
+        }<span class="wr-row-val">${wrappedText(row.value)}</span></li>`;
+      })
+      .join("");
+    return `<div class="wr-card wr-list"><div class="wr-label">${label}</div><ol>${rows}</ol>${subHtml}</div>`;
+  }
+  const url = wrappedLink(card.href);
+  return `<div class="wr-card"><div class="wr-label">${label}</div><div class="wr-value">${wrappedText(
+    card.value,
+  )}</div>${subHtml}${
+    url ? `<button type="button" class="card-link" data-extlink="${url}">View on ut4stats</button>` : ""
+  }</div>`;
+}
+
+// The recap as plain text, for pasting into Discord.
+function wrappedAsText(recap: WrappedRecap): string {
+  const lines = [wrappedPlain(recap.title), wrappedPlain(recap.subtitle)];
+  for (const section of recap.sections ?? []) {
+    lines.push("", `== ${wrappedPlain(section.title)} ==`);
+    for (const card of section.cards ?? []) {
+      if (Array.isArray(card.rows)) {
+        lines.push(`${wrappedPlain(card.label)}:`);
+        for (const row of card.rows.slice(0, 10)) {
+          lines.push(`  ${wrappedPlain(row.rank)}. ${wrappedPlain(row.name)} (${wrappedPlain(row.value)})`);
+        }
+      } else {
+        const sub = wrappedPlain(card.sub);
+        lines.push(`${wrappedPlain(card.label)}: ${wrappedPlain(card.value)}${sub ? ` (${sub})` : ""}`);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderWrapped(): void {
+  const mine = wrapped.tab === "you";
+  const recap = mine ? wrapped.player : wrapped.community;
+  const yearLabel = wrapped.year ?? "this year";
+  const yearPick =
+    wrapped.years.length > 1
+      ? `<select id="wr-year" aria-label="Year">${wrapped.years
+          .map((y) => `<option value="${y}"${y === wrapped.year ? " selected" : ""}>${y}</option>`)
+          .join("")}</select>`
+      : "";
+  const head = `<div class="wr-head">
+      <div class="wr-tabs">
+        <button type="button" class="wr-tab${mine ? " active" : ""}" data-wr-tab="you">Your year</button>
+        <button type="button" class="wr-tab${mine ? "" : " active"}" data-wr-tab="community">Community</button>
+      </div>${yearPick}
+    </div>`;
+
+  let body: string;
+  if (wrapped.loading) {
+    body = `<div class="status"><div class="src">Loading…</div></div>`;
+  } else if (wrapped.error) {
+    body = `<div class="status"><div class="warn">Could not load the recap: ${escape(wrapped.error)}</div></div>`;
+  } else if (recap?.available && Array.isArray(recap.sections)) {
+    const sections = recap.sections
+      .filter((s) => Array.isArray(s.cards) && s.cards.length > 0)
+      .map((s) => {
+        const accent = typeof s.accent === "string" && WRAPPED_ACCENTS.has(s.accent) ? ` wr-${s.accent}` : "";
+        const cards = s.cards ?? [];
+        // Leaderboard cards need room for a name and a number on one line.
+        const wide = cards.some((c) => Array.isArray(c.rows)) ? " wr-grid-wide" : "";
+        return `<div class="wr-section${accent}"><h3>${wrappedText(s.title)}</h3><div class="wr-grid${wide}">${cards
+          .map(wrappedCardHtml)
+          .join("")}</div></div>`;
+      })
+      .join("");
+    body = `<div class="wr-title">${wrappedText(recap.title)}</div>
+      <div class="wr-subtitle">${wrappedText(recap.subtitle)}</div>
+      ${sections}
+      <div class="wr-foot">
+        <button type="button" class="link-btn" data-copy="${escape(wrappedAsText(recap))}">Copy as text</button>
+        <span class="src">Stats from ut4stats.com</span>
+      </div>`;
+  } else if (!mine) {
+    body = `<div class="status"><div class="src">There is no community recap for ${yearLabel} yet.</div></div>`;
+  } else if (wrappedPlayerIds().length === 0) {
+    body = `<div class="status">
+        <div>Sign in to see your own year, or link your ut4stats profile.</div>
+        <button type="button" class="card-link" data-nav-to="stats">Link a profile on the Stats tab</button>
+      </div>`;
+  } else {
+    body = `<div class="status">
+        <div>ut4stats has no matches recorded for you in ${yearLabel} yet.</div>
+        <div class="src">The recap is rebuilt from the stats site, so a match played today can take a day to show up.</div>
+      </div>`;
+  }
+  wrappedPanel.innerHTML = head + body;
+
+  wrappedPanel.querySelectorAll<HTMLButtonElement>("[data-wr-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      wrapped.tab = btn.dataset.wrTab === "community" ? "community" : "you";
+      renderWrapped();
+    });
+  });
+  const pick = document.getElementById("wr-year") as HTMLSelectElement | null;
+  pick?.addEventListener("change", () => {
+    wrapped.year = Number(pick.value);
+    void loadWrapped();
+  });
+}
+
+// Fetch both recaps for the chosen year. Runs each time the tab is opened, so a
+// sign-in or a newly linked profile is picked up without a restart.
+async function loadWrapped(): Promise<void> {
+  const seq = ++wrapped.seq;
+  wrapped.loading = true;
+  wrapped.error = "";
+  renderWrapped();
+  try {
+    const year = wrapped.year;
+    const community = await fetchWrapped(null, year);
+    let mine: WrappedRecap | null = null;
+    for (const id of wrappedPlayerIds()) {
+      const recap = await fetchWrapped(id, year);
+      if (recap.available || !mine) mine = recap;
+      if (recap.available) break;
+    }
+    if (seq !== wrapped.seq) return;
+    wrapped.community = community;
+    wrapped.player = mine;
+  } catch (err) {
+    if (seq !== wrapped.seq) return;
+    wrapped.error = String(err);
+    console.error("ut4stats_wrapped failed:", err);
+  }
+  wrapped.loading = false;
+  renderWrapped();
+}
+
+// Startup: ask the site once whether a recap exists. If it does, reveal the tab,
+// and through the turn of the year (Dec 1 to Jan 31) point to it from Home.
+async function initWrapped(): Promise<void> {
+  let community: WrappedRecap;
+  try {
+    community = await fetchWrapped(null, null);
+  } catch (err) {
+    console.error("ut4stats_wrapped failed:", err);
+    return;
+  }
+  const year = community.year;
+  if (!community.available || typeof year !== "number") return;
+  wrapped.community = community;
+  wrapped.year = year;
+  const years = Array.isArray(community.years)
+    ? community.years.filter((y): y is number => typeof y === "number")
+    : [];
+  wrapped.years = years.includes(year) ? years : [year, ...years];
+  const nav = document.getElementById("nav-wrapped");
+  if (nav) nav.style.display = "";
+
+  const now = new Date();
+  if (now >= new Date(year, 11, 1) && now < new Date(year + 1, 1, 1)) {
+    wrappedTeaser.innerHTML = `<div class="wr-teaser">
+        <div><strong>Your ${year} in UT4 is ready.</strong> Matches, frags, favourite maps, your nemesis and more.</div>
+        <button type="button" data-nav-to="wrapped">View Wrapped</button>
+      </div>`;
+  }
+}
+
 // ---- editor installs -------------------------------------------------------
 
 // Set a transient message above the editor list (errors, hints). Empty clears it.
@@ -7422,6 +7681,8 @@ function switchView(name: string): void {
   // Load registered editor installs whenever the Editor tab is opened.
   if (name === "editor") void renderEditor();
   if (name === "ut99") void renderUt99();
+  // Load the year-in-review recap whenever its tab is opened.
+  if (name === "wrapped") void loadWrapped();
 }
 document.querySelectorAll<HTMLButtonElement>(".nav").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.nav ?? "home"));

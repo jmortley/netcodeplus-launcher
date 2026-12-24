@@ -747,6 +747,47 @@ pub async fn ut4stats_trends(playerid: String, mode: String) -> Result<String, S
         .map_err(|e| e.to_string())
 }
 
+/// URL of a year-in-review recap on ut4stats.com: one player's
+/// (`/api/player_wrapped/<id>/`) or, with no id, the whole site's
+/// (`/api/community_wrapped/`). The id comes from the webview, so it is held
+/// to the 32-hex account-id shape before it goes anywhere near a URL path.
+fn wrapped_url(playerid: Option<&str>, year: Option<u32>) -> Result<String, String> {
+    let mut url = match playerid {
+        Some(raw) => {
+            let id = raw.trim().to_ascii_lowercase();
+            if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("not a player id".to_string());
+            }
+            format!("{UT4STATS_BASE}/api/player_wrapped/{id}/")
+        }
+        None => format!("{UT4STATS_BASE}/api/community_wrapped/"),
+    };
+    if let Some(year) = year {
+        if !(2000..=2100).contains(&year) {
+            return Err("not a year".to_string());
+        }
+        url.push_str("?year=");
+        url.push_str(&year.to_string());
+    }
+    Ok(url)
+}
+
+/// Fetch a year-in-review recap from ut4stats.com's public endpoints: the
+/// player's when `playerid` is given, the community's otherwise; `year` of
+/// `None` means the newest year the site has. Returns the raw JSON. A year
+/// or player with no recap still answers 200 (`{"available": false}`).
+#[tauri::command]
+pub async fn ut4stats_wrapped(
+    playerid: Option<String>,
+    year: Option<u32>,
+) -> Result<String, String> {
+    let url = wrapped_url(playerid.as_deref(), year)?;
+    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
+    ncp_net::fetch_text(&client, &url, UT4STATS_MAX)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Fetch the launcher news feed from ut4stats.com's public
 /// `/api/launcher_news/` endpoint (admin-managed announcements). Raw JSON.
 #[tauri::command]
@@ -2040,4 +2081,50 @@ pub fn reveal_openal_folder(app: tauri::AppHandle, root: String) -> Result<(), S
 #[tauri::command]
 pub fn repair_master_server(app: tauri::AppHandle) -> Result<bool, String> {
     ncp_host::config::repair_master_server(&engine_ini(&app)?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod wrapped_tests {
+    use super::wrapped_url;
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn builds_player_and_community_urls() {
+        assert_eq!(
+            wrapped_url(None, None).unwrap(),
+            "https://ut4stats.com/api/community_wrapped/"
+        );
+        assert_eq!(
+            wrapped_url(None, Some(2026)).unwrap(),
+            "https://ut4stats.com/api/community_wrapped/?year=2026"
+        );
+        assert_eq!(
+            wrapped_url(Some(ID), Some(2026)).unwrap(),
+            format!("https://ut4stats.com/api/player_wrapped/{ID}/?year=2026")
+        );
+        // Ids are case-insensitive on the site; the launcher sends them lowercased.
+        assert_eq!(
+            wrapped_url(Some(&format!(" {} ", ID.to_uppercase())), None).unwrap(),
+            format!("https://ut4stats.com/api/player_wrapped/{ID}/")
+        );
+    }
+
+    #[test]
+    fn rejects_anything_that_is_not_an_account_id_or_a_year() {
+        for bad in [
+            "",
+            "abc",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789abcdef0123456789abcdeg",
+            "../../admin/0123456789abcdef0123456",
+            "0123456789abcdef/0123456789abcde",
+            "0123456789abcdef?0123456789abcde",
+        ] {
+            assert!(wrapped_url(Some(bad), None).is_err(), "{bad:?}");
+        }
+        assert!(wrapped_url(None, Some(1999)).is_err());
+        assert!(wrapped_url(None, Some(2101)).is_err());
+    }
 }
