@@ -444,7 +444,7 @@ function rosterHtml(list: Player[]): string {
     const players = team(which);
     return players.length === 0
       ? ""
-      : `<ul class="ut2004-team ${css}">${players
+      : `<ul class="ut2004-side ${css}">${players
           .map((p) => `<li><span>${escape(p.name)}</span><span>${p.score}</span></li>`)
           .join("")}</ul>`;
   };
@@ -583,8 +583,8 @@ export function browserDetailHtml(r: ServerRow | null): string {
 export function browserActionsHtml(r: ServerRow | null, installed: boolean, locked: boolean): string {
   const off = !r || !installed || locked;
   const id = r?.address ?? "";
-  return `<div class="row-status src">${installed ? "" : "Choose your UT2004 folder under Overview to play."}</div>
-    ${button("join-server", "Join", { off, id })}${button("spectate", "Spectate", { off, id })}`;
+  return `${button("join-server", "Join", { primary: true, off, id })}${button("spectate", "Spectate", { off, id })}
+    <div class="row-status src">${installed ? "" : "Choose your UT2004 folder under Overview to play."}</div>`;
 }
 
 // ---- Home ----------------------------------------------------------------------

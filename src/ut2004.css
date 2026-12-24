@@ -64,11 +64,11 @@
 .ut2004-blue { color: var(--accent-hi); font-weight: 600; }
 :root[data-theme="light"] .ut2004-red { color: #b42323; }
 .ut2004-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 6px 18px; margin-top: 10px; }
-.ut2004-team { margin: 0; padding: 0 0 0 10px; border-left: 3px solid var(--line-blue); list-style: none; font-size: 13px; }
+.ut2004-side { margin: 0; padding: 0 0 0 10px; border-left: 3px solid var(--line-blue); list-style: none; font-size: 13px; }
 .ut2004-red-team { border-color: #d64545; }
 .ut2004-blue-team { border-color: var(--accent); }
-.ut2004-team li { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
-.ut2004-team li span:last-child { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+.ut2004-side li { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.ut2004-side li span:last-child { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
 
 /* The Servers page: the main server browser's look. The banner makes room. */
 #view-ut2004[data-page="browser"] .ut2004-banner { display: none; }
@@ -93,6 +93,10 @@
 .ut2004-srv-side { flex: none; align-items: flex-end; }
 .ut2004-srv-sub { color: var(--orange); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ut2004-srv-none { padding: 10px 12px; }
+/* Above the details, so nobody has to scroll to join. */
+#ut2004-srv-actions { border-top: 0; border-bottom: 1px solid var(--line); }
+#ut2004-srv-actions .row-status { padding: 0; }
+#ut2004-panel #ut2004-srv-actions button { min-width: 104px; min-height: 36px; font-size: 14px; }
 .ut2004-srv-detail { padding: 8px; overflow-wrap: anywhere; }
 #ut2004-panel .ut2004-srv-detail h3 { margin-top: 0; }
 .ut2004-srv-detail dl { margin: 12px 0; font-size: 14px; }
@@ -101,7 +105,7 @@
 #ut2004-panel .ut2004-srv-group { margin: 6px 12px; font-size: 13px; color: var(--txt-dim); }
 #ut2004-panel .srv-hub + .ut2004-srv-group { margin-top: 18px; }
 
-/* One card per PUG mode. */
+/* The team banner, and one row per PUG mode. */
 .ut2004-team { display: grid; gap: 4px; margin-bottom: 14px; padding: 12px 16px; border-radius: 8px; color: #fff; }
 .ut2004-team strong { font-size: 20px; }
 .ut2004-team-red { background: #a81e1e; }
