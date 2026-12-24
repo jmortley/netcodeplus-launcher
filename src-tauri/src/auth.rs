@@ -43,8 +43,12 @@ const RESP_MAX: u64 = 64 * 1024;
 /// (expired/revoked), so the user must sign in with their password again.
 const RELOGIN: &str = "RELOGIN_REQUIRED";
 
-// Same lock and name used by PR #30's friends refresh and credential mutations.
+// Refresh tokens rotate on use. All credential mutations share this lock.
 static SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn lock_session() -> tokio::sync::MutexGuard<'static, ()> {
+    SESSION_LOCK.lock().await
+}
 
 /// Subset of the OAuth token response we consume. Unknown fields are ignored.
 #[derive(serde::Deserialize)]
@@ -133,8 +137,15 @@ fn clear_refresh() {
 /// POST a form to the token endpoint with the Launcher client's Basic auth.
 async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> {
     let client = ncp_net::Client::new()?;
+    post_token_with_client(&client, form).await
+}
+
+async fn post_token_with_client(
+    client: &ncp_net::Client,
+    form: &[(&str, &str)],
+) -> Result<String, ncp_net::NetError> {
     ncp_net::post_form(
-        &client,
+        client,
         TOKEN_URL,
         &[("authorization", LAUNCHER_BASIC)],
         form,
@@ -291,6 +302,60 @@ pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
     ncp_host::state::write(&path, &st).map_err(|e| e.to_string())
 }
 
+/// Refresh the signed-in account for friends API calls without exposing the
+/// refresh token to the friends module or the webview.
+pub(crate) async fn refresh_friends_session(
+    app: &tauri::AppHandle,
+) -> Result<(String, String), String> {
+    let _session = lock_session().await;
+    let state = ncp_host::state::read(&state_path(app)?)
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let own_id = state
+        .ut4_account_id
+        .as_deref()
+        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "A verified account ID is required; sign in again".to_string())?;
+    let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
+    let client = ncp_net::Client::credential_client().map_err(|error| error.to_string())?;
+    let body = post_token_with_client(
+        &client,
+        &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+    )
+    .await
+    .map_err(|error| match error {
+        ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
+            clear_refresh();
+            RELOGIN.to_string()
+        }
+        other => other.to_string(),
+    })?;
+    let token: TokenResponse =
+        serde_json::from_str(&body).map_err(|error| format!("bad token response: {error}"))?;
+    if !token.refresh_token.is_empty() {
+        store_refresh(&token.refresh_token)?;
+    }
+    let refreshed_id = token.account_id.as_str();
+    let refreshed_id = (refreshed_id.len() == 32
+        && refreshed_id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    .then(|| refreshed_id.to_ascii_lowercase())
+    .ok_or_else(|| "Refreshed account ID is invalid; sign in again".to_string())?;
+    if refreshed_id != own_id {
+        return Err("Refreshed account does not match the signed-in account; sign in again".into());
+    }
+    if token.access_token.is_empty()
+        || token.access_token.len() > 2048
+        || !token
+            .access_token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
+    {
+        return Err("Invalid access token in master-server response".into());
+    }
+    Ok((own_id, format!("Bearer {}", token.access_token)))
+}
+
 /// Produce fresh launch credentials: refresh the session (rotating + re-storing
 /// the refresh token), then mint a one-shot exchange code. Returns the username
 /// + code for the `-AUTH_*` launch args.
@@ -323,10 +388,8 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
     if tok.access_token.is_empty() {
         return Err(RELOGIN.to_string());
     }
-    // Rotate the stored refresh token (best-effort — a stale one just forces a
-    // re-login next time).
     if !tok.refresh_token.is_empty() {
-        let _ = store_refresh(&tok.refresh_token);
+        store_refresh(&tok.refresh_token)?;
     }
 
     let exchange_code = mint_exchange(&tok.access_token).await?;
@@ -384,7 +447,7 @@ async fn voice_refresh_access() -> Result<String, String> {
 
 #[cfg(any(windows, test))]
 async fn with_voice_session_lock<T>(operation: impl std::future::Future<Output = T>) -> T {
-    let _session = SESSION_LOCK.lock().await;
+    let _session = lock_session().await;
     operation.await
 }
 
@@ -519,7 +582,7 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
         return Err(RELOGIN.to_string());
     }
     if !tok.refresh_token.is_empty() {
-        let _ = store_refresh(&tok.refresh_token);
+        store_refresh(&tok.refresh_token)?;
     }
 
     let mut url = String::from(ACCOUNT_URL);
@@ -553,7 +616,7 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
 
 #[cfg(test)]
 mod voice_session_lock_tests {
-    use super::{persist_voice_refresh, with_voice_session_lock, SESSION_LOCK};
+    use super::{lock_session, persist_voice_refresh, with_voice_session_lock};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]
@@ -575,7 +638,7 @@ mod voice_session_lock_tests {
             // PR #30's refresh_friends_session acquires this exact SESSION_LOCK
             // before loading, rotating, and storing its token.
             let friends = async {
-                let _session = SESSION_LOCK.lock().await;
+                let _session = lock_session().await;
                 rotate().await;
             };
             tokio::join!(voice, friends);
@@ -600,5 +663,27 @@ mod voice_session_lock_tests {
         })
         .unwrap();
         assert!(!called);
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::SESSION_LOCK;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn concurrent_session_refreshes_serialize_token_rotation() {
+        let stored = AtomicUsize::new(0);
+        let server = AtomicUsize::new(0);
+        let refresh = || async {
+            let _session = SESSION_LOCK.lock().await;
+            let token = stored.load(Ordering::SeqCst);
+            tokio::task::yield_now().await;
+            assert_eq!(server.fetch_add(1, Ordering::SeqCst), token);
+            stored.store(token + 1, Ordering::SeqCst);
+        };
+        tokio::join!(refresh(), refresh());
+        assert_eq!(stored.load(Ordering::SeqCst), 2);
+        assert_eq!(server.load(Ordering::SeqCst), 2);
     }
 }

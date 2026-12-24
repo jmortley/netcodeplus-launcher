@@ -11,6 +11,7 @@ mod commands;
 mod convergence;
 mod editor_commands;
 mod elevated;
+mod friends;
 mod gaming_mode;
 mod installer;
 mod presence;
@@ -441,6 +442,8 @@ pub fn run() {
             auth::ut4_login,
             auth::ut4_auth_status,
             auth::resolve_player_names,
+            friends::ut4_friends_list,
+            friends::ut4_register_friend_match,
             auth::ut4_logout,
             auth::ut4_prepare_launch,
             auth::ut4_env_auth_supported,
