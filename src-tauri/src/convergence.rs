@@ -919,6 +919,31 @@ pub(crate) fn prepare_voice_configuration() -> Result<(), String> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
+fn replace_credential_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: both paths are live, NUL-terminated UTF-16 buffers. The staged
+    // file is in the destination directory, so replacement stays on one volume.
+    if unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn store_credentials(ticket: &[u8], relay_key: &[u8; RELAY_KEY_BYTES]) -> Result<(), String> {
     static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = STORE_LOCK
@@ -927,9 +952,12 @@ fn store_credentials(ticket: &[u8], relay_key: &[u8; RELAY_KEY_BYTES]) -> Result
     let directory = prepare_voice_directory()?;
     let protected_ticket = protect(ticket)?;
     let protected_key = protect(relay_key)?;
-    store_protected(&directory, &protected_ticket, &protected_key, |from, to| {
-        std::fs::rename(from, to)
-    })
+    store_protected(
+        &directory,
+        &protected_ticket,
+        &protected_key,
+        replace_credential_file,
+    )
 }
 
 // Files contain only DPAPI ciphertext. Each is created exclusively in the
@@ -1206,4 +1234,29 @@ fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
     unsafe { LocalFree(output.pbData.cast::<c_void>() as HLOCAL) };
 
     Ok(protected_bytes)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_renewal_replaces_ticket_and_relay_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let ticket = directory.path().join("relay-ticket.bin");
+        let key = directory.path().join("relay-ticket.bin.transport-key");
+        std::fs::write(&ticket, b"old-ticket").unwrap();
+        std::fs::write(&key, b"old-key").unwrap();
+
+        store_protected(
+            directory.path(),
+            b"renewed-ticket",
+            b"rotated-key",
+            replace_credential_file,
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(ticket).unwrap(), b"renewed-ticket");
+        assert_eq!(std::fs::read(key).unwrap(), b"rotated-key");
+    }
 }

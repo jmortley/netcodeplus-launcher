@@ -335,7 +335,7 @@ mod windows {
                 }
             }
         });
-        if write!(stdin, "{}\n", SCRIPT.len())
+        if writeln!(stdin, "{}", SCRIPT.len())
             .and_then(|_| stdin.write_all(SCRIPT.as_bytes()))
             .and_then(|_| stdin.flush())
             .is_err()
