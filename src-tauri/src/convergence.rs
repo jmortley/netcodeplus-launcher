@@ -57,15 +57,15 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.0".to_string(),
-        url: "https://github.com/CounterRebel/voicebypass/releases/download/convergence-v1.0.0/Convergence.zip".to_string(),
-        sha256: digest("CFD66B3C3456B51DB9AA6DB6604AE9F4865330E5D7AA44A4BC4E9B80105C613F"),
-        size_bytes: 556742,
+        version: "1.0.1".to_string(),
+        url: "https://github.com/CounterRebel/voicebypass/releases/download/convergence-v1.0.1/Convergence.zip".to_string(),
+        sha256: digest("50599EE0EDCA643D87E1E5FEA5672726F58475EACB361ECDA7E6D9AAE1D1DF5C"),
+        size_bytes: 557910,
         version_dll_sha256: digest(
-            "E8CF12B8E00A789D58135F25298C16433717942411AF2BCB1B7A4D479A21ED30",
+            "260F2FC7444AA5A278CD18783B7C16873C8073C3EF3EEA909D0A29E8C821ED1B",
         ),
         vivox_dll_sha256: digest(
-            "E109DA657E32E9281C580B5CADA0ECB5DFE95FB12DFCE8AE2BECF07A42F0CEF6",
+            "8E2154CBC3F08EFDB027423DB4978C2BA4D8830B155E326C53210E2B1F7E0128",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
