@@ -392,7 +392,7 @@ impl Build {
     }
 }
 
-fn require_https(what: &str, url: &str) -> Result<()> {
+pub(crate) fn require_https(what: &str, url: &str) -> Result<()> {
     if url.starts_with("https://") {
         Ok(())
     } else {

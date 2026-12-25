@@ -26,6 +26,8 @@ tauri-build = { version = "2", features = [] }
 # the Linux bundles leave it off. Forwards to the host and manifest crates' UT99
 # support.
 ut99 = ["ncp-host/ut99", "ncp-manifest/ut99", "dep:tracing"]
+# The UT2004 tab, turned on beside `ut99` for Windows builds the same way.
+ut2004 = ["ut99", "ncp-host/ut2004", "ncp-manifest/ut2004"]
 
 [dependencies]
 tauri = { version = "2", features = [] }

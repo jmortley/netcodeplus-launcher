@@ -4,7 +4,7 @@ The UT Community Launcher collects **no analytics and no telemetry**, has no
 ads or trackers, and never phones home in the background. It only talks to the
 network when a feature you used needs it (sign in, browse servers, view stats,
 join a PUG, check for updates). Update checks happen when you open the launcher
-and, in builds with the UT99 tab (Windows), when you open that tab. This document spells out exactly what is stored
+and, in builds with the UT99 and UT2004 tabs (Windows), when you open one of them. This document spells out exactly what is stored
 on your machine and what is sent where — the launcher is source-available, so
 you can verify every claim here against the code.
 
@@ -38,6 +38,16 @@ you can verify every claim here against the code.
   the game starts at high priority, how many settings backups to keep, which
   settings backup the Undo line at the top of the tab is for, and which
   notes there you dismissed. It is **local only**.
+- **`ut2004.json`** (only in builds with the UT2004 tab) — a plain-text JSON
+  file next to `state.json`. It holds the UT2004 folder you chose, the testing
+  and priority choices, the update bookkeeping (manifest sequence floor) and
+  your TAMPro launcher token, if you linked one. It is **local only**.
+- **UT2004 backups** (only in builds with the UT2004 tab) — before the launcher
+  changes your UT2004 settings it copies `UT2004.ini` and `User.ini` into
+  `ut2004-backups` next to `state.json` (the newest 20 are kept). They hold
+  everything those files hold, saved passwords included. Game files a patch or
+  map replaces are kept in `LauncherBackup` in your UT2004 folder. Nothing is
+  uploaded. Settings you import are read on this computer only.
 - **Settings from another UT99** (only in builds with the UT99 tab) — when
   you pick another UT99 folder, the launcher reads its settings files on this
   computer only and uploads nothing. That folder is only read. Your renderer
@@ -85,7 +95,8 @@ you can verify every claim here against the code.
 
 To clear local data: **Sign out** in the launcher (deletes the refresh token and
 cached account info), **unlink** your ut4stats profile / clear your PUG token in
-the UI, and/or delete `state.json` (and `ut99-state.json`).
+the UI, and/or delete `state.json` (and `ut99-state.json`, `ut2004.json` and
+`ut2004-backups`).
 
 ## What the launcher connects to, and why
 
@@ -98,6 +109,10 @@ the UI, and/or delete `state.json` (and `ut99-state.json`).
 | **UT4 master server** (`master-ut4.timiimit.com`) | When you sign in, launch, or open the Servers tab | Your username + password **once** at sign-in (over TLS), then only a rotating refresh token; the server browser list is fetched anonymously (no login). |
 | **ut4stats.com** | When you view your stats (if linked), when you open Wrapped, or on startup for News and to check whether a yearly recap exists | Your public ut4stats player id when fetching your own stats; your UT4 account id (the same public id) when fetching your own yearly recap; nothing identifying for News or the community recap. |
 | **PUG bot** (`ut4stats.com`, launcher API) | Only if you've set a PUG launcher token — to join/leave/spectate and poll queue status (every few seconds while the token is set) | Your PUG launcher token (in a header, over HTTPS); the bot resolves your identity from it. |
+| **UT2004 community servers** | Only in builds with the UT2004 tab: when you open the tab, every 20 seconds while it is open, and when you click Refresh | Nothing about you — the game's own "who is playing" question, sent straight to each server listed in the tab. The server sees your IP address, as with any server browser. |
+| **UT2004 public server list** (`ut2004master.333networks.com`) | Only in builds with the UT2004 tab: when you open its Servers page, about once a minute while it is open, and when you click Refresh (at most once a minute). Up to 80 listed servers with players are then asked directly who is playing | Nothing about you — a plain `GET` of a public list, and the game's own "who is playing" question. Each server sees your IP address, as with any server browser. |
+| **UT2004 downloads** (`github.com`, and `tampro.ut2k4.com` once a signed UT2004 manifest is published) | When you open the UT2004 tab (the manifest only), or click Install patch or Download in it | Nothing about you — plain `GET`s. Every download must match the checksum in the manifest. |
+| **TAMPro** (`tampro.ut2k4.com`) | Only if you've linked a TAMPro token in the UT2004 tab — to join or leave a queue, ready up and check your queue (every 10 seconds while queued, else every 45 seconds or slower) | Your TAMPro token (in a header, over HTTPS); the bot knows your Discord account from it. |
 | **Your browser** | When you click a Discord / "Get UT4" / release / source link, or a link in the UT99 help | The launcher just opens the URL in your default browser (HTTPS only); it sends nothing itself. |
 
 That's the complete list. There is no other outbound connection. One caveat for
@@ -110,7 +125,8 @@ the hosts above; a later signed manifest can name another HTTPS host.
 - No advertising or third-party trackers.
 - No background daemon or tray agent, and nothing runs while the launcher is
   closed. While it is open the only recurring call is PUG queue polling (only
-  while you have a PUG token set).
+  while you have a PUG token set) and, while the UT2004 tab is open, asking its
+  servers who is playing.
 - No selling, sharing, or aggregating of your data — there is no server that
   receives any of it beyond the community services listed above.
 

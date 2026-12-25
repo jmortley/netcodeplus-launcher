@@ -9,7 +9,9 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { initUt99, playUt99, renderUt99, ut99Installed } from "./ut99";
-import { topbarGame } from "./ut99-home";
+import { topbarGame, type TopbarGame } from "./ut99-home";
+import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004";
+import { UFC_DISCORD } from "./ut2004-view";
 
 interface UtInstall {
   root: string;
@@ -1303,14 +1305,15 @@ function selectedPluginOutdated(): boolean {
 
 // Keep the always-visible top-bar quick-launch in sync with the hero: a plain
 // PLAY when current, an amber UPDATE when the selected install is outdated — so it
-// can't be a second way to launch into a version-gate kick. Set to UT99 in
-// Settings, it always reads PLAY UT99.
+// can't be a second way to launch into a version-gate kick. Set to another
+// game in Settings, it always reads PLAY and that game.
 function renderTopbarPlay(): void {
   const btn = document.getElementById("topbar-play");
   if (!btn) return;
-  if (chosenTopbarGame() === "ut99") {
+  const game = chosenTopbarGame();
+  if (game !== "ut4") {
     btn.classList.remove("topbar-update");
-    btn.innerHTML = `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>PLAY UT99`;
+    btn.innerHTML = `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>PLAY ${game === "ut99" ? "UT99" : "UT2004"}`;
     return;
   }
   const outdated = selectedPluginOutdated();
@@ -1685,17 +1688,17 @@ async function pugReady(scope: "home" | "ictf" | "utpugs", community: PugReadyCo
 // launcher still alerts the player (the direct replacement for the Discord ping
 // they'd normally get). Best-effort: asks for permission once; if denied, the
 // in-app banner alone carries it.
-async function notifyReadycheck(_st: PugStatus): Promise<void> {
+const notifyReadycheck = (_st: PugStatus): Promise<void> =>
+  notifyPug("✅ PUG ready up!", "Your PUG filled — open the launcher and ready up so the match can start.");
+
+async function notifyPug(title: string, body: string): Promise<void> {
   try {
     let granted = await isPermissionGranted();
     if (!granted) granted = (await requestPermission()) === "granted";
     if (!granted) return;
-    sendNotification({
-      title: "✅ PUG ready up!",
-      body: "Your PUG filled — open the launcher and ready up so the match can start.",
-    });
+    sendNotification({ title, body });
   } catch (err) {
-    console.error("ready-up notification failed:", err);
+    console.error("PUG notification failed:", err);
   }
 }
 
@@ -3299,6 +3302,7 @@ interface Community {
 const COMMUNITIES: Community[] = [
   { name: "UTPugs Discord", url: UTPUGS_DISCORD },
   { name: "Instagib Nation", url: ICTF_DISCORD },
+  { name: "Unreal Fight Club (UT2004)", url: UFC_DISCORD },
   { name: "Unreal Pugs (EU)", url: "https://discord.gg/unrealpugs" },
   { name: "Phoenix Germany", url: "https://discord.gg/qCSm4YjCeU" },
   { name: "Unreal Carnage", url: "https://discord.gg/UpGhtAa" },
@@ -7681,6 +7685,11 @@ function switchView(name: string): void {
   // Load registered editor installs whenever the Editor tab is opened.
   if (name === "editor") void renderEditor();
   if (name === "ut99") void renderUt99();
+  if (name === "ut2004") {
+    // Its live games are at the top, wherever the last view was scrolled to.
+    document.querySelector(".content")?.scrollTo(0, 0);
+    void renderUt2004();
+  }
   // Load the year-in-review recap whenever its tab is opened.
   if (name === "wrapped") void loadWrapped();
 }
@@ -7704,18 +7713,22 @@ function renderTopbarAuth(): void {
 }
 
 // Which game the top-bar Play button starts (Settings). Kept in localStorage
-// like the theme; offered only while UT99 is installed.
+// like the theme; offered only while UT99 or UT2004 is installed.
 const TOPBAR_GAME_KEY = "ncp-topbar-game";
 
-function chosenTopbarGame(): "ut4" | "ut99" {
-  return topbarGame(ut99Installed(), localStorage.getItem(TOPBAR_GAME_KEY));
+function chosenTopbarGame(): TopbarGame {
+  return topbarGame(ut99Installed(), localStorage.getItem(TOPBAR_GAME_KEY), ut2004Installed());
 }
 
 function renderTopbarGameSetting(): void {
   const panel = document.getElementById("topbar-game-setting");
-  if (panel) panel.hidden = !ut99Installed();
+  if (panel) panel.hidden = !ut99Installed() && !ut2004Installed();
   const sel = document.getElementById("topbar-game") as HTMLSelectElement | null;
-  if (sel) sel.value = chosenTopbarGame();
+  if (sel) {
+    const there: Record<string, boolean> = { ut4: true, ut99: ut99Installed(), ut2004: ut2004Installed() };
+    for (const option of sel.options) option.hidden = option.disabled = !there[option.value];
+    sel.value = chosenTopbarGame();
+  }
   renderTopbarPlay();
 }
 document.getElementById("topbar-game")?.addEventListener("change", (ev) => {
@@ -7727,6 +7740,7 @@ document.getElementById("topbar-game")?.addEventListener("change", (ev) => {
 // launch with the current settings. With no install yet, Home shows onboarding.
 document.getElementById("topbar-play")?.addEventListener("click", () => {
   if (chosenTopbarGame() === "ut99") return void playUt99();
+  if (chosenTopbarGame() === "ut2004") return void playUt2004();
   switchView("home");
   // Outdated → run the update (same as the hero's UPDATE), never launch into a
   // version-gate kick. Checked at click time so it's right even mid-render.
@@ -8208,4 +8222,19 @@ function wireOnboardingReset(): void {
 void showVersion();
 void loadAll();
 void initUt99({ openTab: () => switchView("ut99"), installedChanged: renderTopbarGameSetting });
+void initUt2004({
+  openTab: () => switchView("ut2004"),
+  installedChanged: renderTopbarGameSetting,
+  readyAlert: () => {
+    void notifyReadycheck({ state: "readycheck" });
+    playReadyChime();
+  },
+  teamAlert: (team) => {
+    void notifyPug(
+      `You're on the ${team.toUpperCase()} team`,
+      "UT2004 can put you on either side when you join, so check your color and switch if it's wrong.",
+    );
+    playReadyChime();
+  },
+});
 wireOnboardingReset();
