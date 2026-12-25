@@ -52,8 +52,25 @@ pub async fn launch_game_with_voice(
     let mut args = args;
     let mut auth_env = None;
     let mut warning = None;
-    let credentials = if crate::auth::ut4_auth_status(app.clone())?.logged_in {
-        let (auth, credentials) = crate::auth::prepare_voice_launch(&app).await?;
+    let (auth, credentials) = if crate::auth::ut4_auth_status(app.clone())?.logged_in {
+        match crate::auth::prepare_voice_launch(&app).await {
+            Ok((auth, credentials)) => (Some(auth), credentials),
+            Err(_) => {
+                warning = Some(
+                    "Convergence voice is disabled: enrollment is unavailable. This game launched without voice."
+                        .to_string(),
+                );
+                (
+                    Some(crate::auth::ut4_prepare_launch(app.clone()).await?),
+                    Err(crate::voice_session::EnrollmentError::RequestFailed),
+                )
+            }
+        }
+    } else {
+        warning = Some(crate::voice_session::EnrollmentError::SignedOut.warning());
+        (None, Err(crate::voice_session::EnrollmentError::SignedOut))
+    };
+    if let Some(auth) = auth {
         args.push(format!("-AUTH_LOGIN={}", auth.username));
         args.push("-AUTH_TYPE=exchangecode".to_string());
         if ncp_host::plugin_supports_env_auth(&install.root) {
@@ -64,10 +81,7 @@ pub async fn launch_game_with_voice(
         if !auth.account_id.is_empty() {
             args.push(format!("-epicuserid={}", auth.account_id));
         }
-        credentials
-    } else {
-        Err(crate::voice_session::EnrollmentError::SignedOut)
-    };
+    }
     let lease = match credentials {
         Ok(mut data) => {
             let result = create_session_file(&data);
@@ -80,10 +94,11 @@ pub async fn launch_game_with_voice(
                 }
             }
         }
-        Err(reason) => {
+        Err(reason) if warning.is_none() => {
             warning = Some(reason.warning());
             None
         }
+        Err(_) => None,
     };
     let mut command = Command::new(&install.executable);
     command

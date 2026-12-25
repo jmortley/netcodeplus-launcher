@@ -2546,7 +2546,7 @@ async function tryVoiceLaunch(root: string, args: string[]): Promise<VoiceLaunch
   return tryVerifiedVoiceLaunch(
     state.convergenceVoice,
     platformOs === "windows",
-    async () => (await invoke<ConvergenceStatus>("convergence_status", { root })).session_mode_supported,
+    () => invoke<boolean>("voice_launch_supported", { root }),
     () => invoke<VoiceLaunchOutcome>("launch_game_with_voice", {
       root, args, priority: state.priority, affinityMaskHex: state.affinityHex || null,
       windowAction: state.launchWindowAction,

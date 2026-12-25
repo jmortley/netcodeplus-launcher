@@ -448,6 +448,8 @@ pub fn run() {
             auth::ut4_prepare_launch,
             auth::ut4_env_auth_supported,
             convergence::convergence_status,
+            #[cfg(windows)]
+            convergence::voice_launch_supported,
             convergence::convergence_install,
             convergence::convergence_restorable,
             convergence::convergence_restore,

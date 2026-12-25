@@ -93,10 +93,48 @@ pub async fn convergence_status(
     status_for_entry(Path::new(&root), manifest.convergence.as_ref())
 }
 
+#[cfg(any(windows, test))]
+const VOICE_MANIFEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(any(windows, test))]
+async fn verified_voice_manifest<T, F, Fut>(
+    enabled: bool,
+    fetch: F,
+    timeout: std::time::Duration,
+) -> Result<Option<T>, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if !enabled {
+        return Ok(None);
+    }
+    tokio::time::timeout(timeout, fetch())
+        .await
+        .map_err(|_| "voice manifest verification timed out".to_string())?
+        .map(Some)
+}
+
 #[cfg(windows)]
 pub(crate) async fn voice_supported(app: &tauri::AppHandle, root: &Path) -> Result<bool, String> {
-    let (manifest, _, _, _) = crate::updates::fetch_verify(app).await?;
-    Ok(status_for_entry(root, manifest.convergence.as_ref())?.session_mode_supported)
+    let result = verified_voice_manifest(
+        crate::voice_session::service_configuration_verified(),
+        || crate::updates::fetch_verify(app),
+        VOICE_MANIFEST_TIMEOUT,
+    )
+    .await?;
+    match result {
+        Some((manifest, _, _, _)) => {
+            Ok(status_for_entry(root, manifest.convergence.as_ref())?.session_mode_supported)
+        }
+        None => Ok(false),
+    }
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn voice_launch_supported(app: tauri::AppHandle, root: String) -> Result<bool, String> {
+    voice_supported(&app, Path::new(&root)).await
 }
 
 fn convergence_operation_error(error: ncp_host::convergence_install::ConvergenceError) -> String {
@@ -689,5 +727,60 @@ mod status_tests {
         assert!(status.installed.is_none());
         assert!(!status.preview);
         assert!(!status.session_mode_supported);
+    }
+
+    #[test]
+    fn disabled_voice_does_not_fetch_a_manifest() {
+        let result = tauri::async_runtime::block_on(verified_voice_manifest(
+            false,
+            || async {
+                panic!("disabled voice must not fetch");
+                #[allow(unreachable_code)]
+                Ok::<(), String>(())
+            },
+            std::time::Duration::from_millis(20),
+        ));
+        assert_eq!(result, Ok(None));
+    }
+
+    #[test]
+    fn voice_manifest_timeout_and_errors_are_not_success() {
+        let timeout = tauri::async_runtime::block_on(verified_voice_manifest(
+            true,
+            || async { std::future::pending::<Result<(), String>>().await },
+            std::time::Duration::from_millis(20),
+        ));
+        assert_eq!(
+            timeout,
+            Err("voice manifest verification timed out".to_string())
+        );
+        let failure = tauri::async_runtime::block_on(verified_voice_manifest(
+            true,
+            || async { Err::<(), String>("verification failed".to_string()) },
+            std::time::Duration::from_millis(20),
+        ));
+        assert_eq!(failure, Err("verification failed".to_string()));
+        let success = tauri::async_runtime::block_on(verified_voice_manifest(
+            true,
+            || async { Ok::<_, String>(42) },
+            std::time::Duration::from_millis(20),
+        ));
+        assert_eq!(success, Ok(Some(42)));
+    }
+
+    #[test]
+    fn production_voice_manifest_timeout_is_five_seconds() {
+        let start = std::time::Instant::now();
+        let result = tauri::async_runtime::block_on(verified_voice_manifest(
+            true,
+            || async { std::future::pending::<Result<(), String>>().await },
+            VOICE_MANIFEST_TIMEOUT,
+        ));
+        assert_eq!(
+            result,
+            Err("voice manifest verification timed out".to_string())
+        );
+        assert!(start.elapsed() >= std::time::Duration::from_secs(5));
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
     }
 }

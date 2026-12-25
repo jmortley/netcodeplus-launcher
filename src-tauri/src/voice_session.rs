@@ -38,6 +38,7 @@ pub(crate) enum EnrollmentError {
     InvalidCode,
     ClientUnavailable,
     RequestFailed,
+    TimedOut,
     InvalidClock,
     InvalidResponse,
     InvalidTicket,
@@ -54,6 +55,7 @@ impl EnrollmentError {
             Self::InvalidCode => "invalid enrollment code",
             Self::ClientUnavailable => "enrollment client unavailable",
             Self::RequestFailed => "enrollment request failed",
+            Self::TimedOut => "enrollment timed out",
             Self::InvalidClock => "system clock is invalid",
             Self::InvalidResponse => "invalid enrollment response",
             Self::InvalidTicket => "invalid enrollment ticket",
@@ -69,7 +71,7 @@ impl EnrollmentError {
 #[allow(dead_code)]
 pub(crate) async fn prepare_codes<M, MF, E, EF, T>(
     access_token: &str,
-    mut mint: M,
+    mint: M,
     enroll: E,
 ) -> Result<(String, Result<T, EnrollmentError>), String>
 where
@@ -78,8 +80,32 @@ where
     E: FnOnce(String) -> EF,
     EF: std::future::Future<Output = Result<T, EnrollmentError>>,
 {
+    prepare_codes_with_timeout(
+        access_token,
+        mint,
+        enroll,
+        std::time::Duration::from_secs(5),
+    )
+    .await
+}
+
+async fn prepare_codes_with_timeout<M, MF, E, EF, T>(
+    access_token: &str,
+    mut mint: M,
+    enroll: E,
+    timeout: std::time::Duration,
+) -> Result<(String, Result<T, EnrollmentError>), String>
+where
+    M: FnMut(String) -> MF,
+    MF: std::future::Future<Output = Result<String, String>>,
+    E: FnOnce(String) -> EF,
+    EF: std::future::Future<Output = Result<T, EnrollmentError>>,
+{
+    // A cancelled mint can still invalidate a later game code on the server.
     let voice = match mint(access_token.to_owned()).await {
-        Ok(code) => enroll(code).await,
+        Ok(code) => tokio::time::timeout(timeout, enroll(code))
+            .await
+            .unwrap_or(Err(EnrollmentError::TimedOut)),
         Err(_) => Err(EnrollmentError::CodeMint),
     };
     let game = mint(access_token.to_owned()).await?;
@@ -544,6 +570,53 @@ mod tests {
             );
             assert_eq!(*calls.lock().unwrap(), ["mint", "enroll", "mint"]);
         }
+    }
+
+    #[test]
+    fn stalled_ticket_service_does_not_prevent_game_code() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mint_calls = Arc::clone(&calls);
+        let result = tauri::async_runtime::block_on(prepare_codes_with_timeout(
+            "synthetic-access",
+            move |_| {
+                let attempt = mint_calls.fetch_add(1, Ordering::SeqCst);
+                async move { Ok(format!("code-{attempt}")) }
+            },
+            |_| async {
+                std::future::pending::<()>().await;
+                Ok::<(), EnrollmentError>(())
+            },
+            std::time::Duration::from_millis(20),
+        ));
+        assert_eq!(
+            result,
+            Ok(("code-1".to_string(), Err(EnrollmentError::TimedOut)))
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(EnrollmentError::TimedOut.warning().contains("timed out"));
+    }
+
+    #[test]
+    fn production_enrollment_timeout_is_five_seconds() {
+        let start = std::time::Instant::now();
+        let result = tauri::async_runtime::block_on(prepare_codes(
+            "synthetic-access",
+            |_| async { Ok("game-code".to_string()) },
+            |_| async {
+                std::future::pending::<()>().await;
+                Ok::<(), EnrollmentError>(())
+            },
+        ));
+        assert_eq!(
+            result,
+            Ok(("game-code".to_string(), Err(EnrollmentError::TimedOut)))
+        );
+        assert!(start.elapsed() >= std::time::Duration::from_secs(5));
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
     }
 
     #[test]
