@@ -26,7 +26,7 @@ use ncp_host::ut2004::mouse::{self, Mouse};
 use ncp_host::ut2004::settings::{self, Change};
 use ncp_host::ut2004::state::{self, Ut2004State};
 use ncp_host::ut2004::{browser, connect, content, detect, patch, query, KEPT_FOLDER};
-use ncp_host::{LaunchOptions, Priority};
+use ncp_host::{compat, ElevateError, LaunchOptions, Priority};
 use ncp_manifest::ut2004::{Preset, Server, Ut2004Manifest};
 use ncp_manifest::{ManifestSignatures, SlhDsaPublicKey, TrustRoot};
 use semver::Version;
@@ -121,6 +121,22 @@ fn install(state: &Ut2004State) -> Option<PathBuf> {
 
 fn install_or_err(app: &AppHandle) -> Result<PathBuf, String> {
     install(&read_state(app)?).ok_or_else(|| "Choose your UT2004 folder first.".into())
+}
+
+/// The game's program under `root`, spelt the way Windows spells paths: its
+/// "Run as administrator" setting is stored under exactly that spelling.
+fn game_exe(root: &Path) -> PathBuf {
+    detect::GAME_EXE
+        .split('/')
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+}
+
+/// Windows' `ERROR_ELEVATION_REQUIRED`: the program may only be started with
+/// the permission prompt, which a plain spawn cannot show.
+const ELEVATION_REQUIRED: i32 = 740;
+
+fn needs_the_shell(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(ELEVATION_REQUIRED)
 }
 
 // ---- manifest -------------------------------------------------------------
@@ -306,6 +322,9 @@ pub struct Ut2004Status {
     applied: Option<patch::Applied>,
     /// A patch was interrupted and will be put back on the next step.
     interrupted: bool,
+    /// The game is set to "Run as administrator" for this Windows user, so
+    /// Windows asks before each start.
+    requires_admin: bool,
     presets: Vec<PresetStatus>,
     /// Why the settings files could not be read.
     settings_error: Option<String>,
@@ -377,7 +396,10 @@ fn status(app: &AppHandle) -> Result<Ut2004Status, String> {
         offer,
         has_testing: manifest.testing_patch.is_some(),
         applied: root.as_ref().and_then(|r| patch::in_place(r)),
-        interrupted: root.as_ref().is_some_and(|r| patch::interrupted(r))
+        interrupted: root.as_ref().is_some_and(|r| patch::interrupted(r)),
+        requires_admin: root
+            .as_ref()
+            .is_some_and(|r| compat::requires_admin(&game_exe(r)))
             && !BUSY.load(Ordering::SeqCst),
         presets,
         settings_error,
@@ -702,10 +724,34 @@ pub async fn ut2004_launch(
             },
             ..LaunchOptions::default()
         };
-        ncp_host::launch(&root.join(detect::GAME_EXE), &args, &options, None, &[])
-            .map_err(|e| format!("UT2004 didn't start: {e}"))
+        let exe = game_exe(&root);
+        match ncp_host::launch(&exe, &args, &options, None, &[]) {
+            // The player set the game to "Run as administrator", or it asks
+            // for that itself. Only the shell may start it then, with Windows'
+            // own prompt; the priority above does not reach it.
+            Err(e) if needs_the_shell(&e) => {
+                let folder = exe.parent().unwrap_or(&root);
+                ncp_host::shell_launch_args(&exe, &args, folder).map_err(|e| match e {
+                    ElevateError::Cancelled => {
+                        "UT2004 wasn't started: the Windows permission prompt was declined."
+                            .to_string()
+                    }
+                    e => format!("UT2004 didn't start: {e}"),
+                })
+            }
+            other => other.map_err(|e| format!("UT2004 didn't start: {e}")),
+        }
     })
     .await
+}
+
+/// Take the "Run as administrator" setting off the game, so it starts without
+/// Windows' prompt. The program is the chosen install's own, never a path from
+/// the page. The player's own registry only, so it needs no elevation.
+#[tauri::command]
+pub fn ut2004_clear_requires_admin(app: AppHandle) -> Result<(), String> {
+    let exe = game_exe(&install_or_err(&app)?);
+    compat::clear_requires_admin(&exe).map_err(|e| format!("Couldn't change that setting: {e}"))
 }
 
 /// One server and what it answered.
@@ -801,6 +847,24 @@ pub fn ut2004_open_folder(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_program_is_spelt_as_windows_spells_it() {
+        let exe = game_exe(Path::new(r"C:\Games\UT2004"));
+        // The "Run as administrator" setting is looked up by this exact text.
+        #[cfg(windows)]
+        assert_eq!(exe.to_str(), Some(r"C:\Games\UT2004\System\UT2004.exe"));
+        assert!(exe.ends_with(detect::GAME_EXE));
+    }
+
+    #[test]
+    fn only_the_elevation_error_goes_through_the_shell() {
+        assert!(needs_the_shell(&std::io::Error::from_raw_os_error(740)));
+        // Not found, access denied: those are reported, not retried.
+        assert!(!needs_the_shell(&std::io::Error::from_raw_os_error(2)));
+        assert!(!needs_the_shell(&std::io::Error::from_raw_os_error(5)));
+        assert!(!needs_the_shell(&std::io::Error::other("no code")));
+    }
 
     #[test]
     fn the_built_in_manifest_is_valid() {

@@ -43,6 +43,7 @@ const S: Ut2004Status = {
   has_testing: true,
   applied: null,
   interrupted: false,
+  requires_admin: false,
   presets: [],
   settings_error: null,
   mouse: { sensitivity: 0.25, fov: 95, speed: 2, look_speed: 2 },
@@ -99,6 +100,17 @@ test("full screen can be chosen while the game is closed", () => {
   assert.equal(box({ full_screen: true }), " checked");
   assert.equal(box({ full_screen: true, running: true }), " checked disabled");
   assert.equal(box({ full_screen: null }), "none");
+});
+
+test("a game set to run as administrator says so, and offers to undo it", () => {
+  assert.equal(playHtml(S, false).includes("Run as administrator"), false);
+  const html = playHtml({ ...S, requires_admin: true }, false);
+  assert.equal(html.includes("Windows asks for permission each time it starts"), true);
+  const clear = (more: Partial<Ut2004Status>, locked = false): string =>
+    /data-ut2004="clear-admin"([^>]*)/.exec(playHtml({ ...S, requires_admin: true, ...more }, locked))?.[1] ?? "none";
+  assert.equal(clear({}), "");
+  assert.equal(clear({ running: true }), " disabled");
+  assert.equal(clear({}, true), " disabled");
 });
 
 test("the player is told their team once, and again when it changes", () => {

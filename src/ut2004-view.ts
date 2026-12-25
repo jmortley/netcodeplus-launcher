@@ -47,6 +47,7 @@ export interface Ut2004Status {
   has_testing: boolean;
   applied: { id: string; tag: string; applied_at: string } | null;
   interrupted: boolean;
+  requires_admin: boolean;
   presets: Preset[];
   settings_error: string | null;
   mouse: Mouse | null;
@@ -209,6 +210,7 @@ export function playHtml(s: Ut2004Status, locked: boolean): string {
       ${others.map((f) => `<button type="button" class="link-btn" data-ut2004="use" data-id="${escape(f.root)}">Use ${escape(f.root)} (${SOURCES[f.source]})</button>`).join("")}
     </div>
     ${s.interrupted ? `<div class="warn">A patch was interrupted. Your old files are put back before the next step or launch.</div>` : ""}
+    ${s.requires_admin ? `<div class="warn">Your UT2004 is set to "Run as administrator". Windows asks for permission each time it starts, and High process priority doesn't reach it. ${button("clear-admin", "Remove that setting", { off: locked || s.running })}</div>` : ""}
   </div>`;
 }
 

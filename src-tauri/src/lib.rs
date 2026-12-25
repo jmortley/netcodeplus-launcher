@@ -248,6 +248,8 @@ pub fn run() {
             #[cfg(feature = "ut2004")]
             ut2004::ut2004_launch,
             #[cfg(feature = "ut2004")]
+            ut2004::ut2004_clear_requires_admin,
+            #[cfg(feature = "ut2004")]
             ut2004::ut2004_servers,
             #[cfg(feature = "ut2004")]
             ut2004::ut2004_community,

@@ -499,6 +499,14 @@ async function act(action: string, id: string): Promise<void> {
       return use(id);
     case "refresh":
       return read("ut2004_refresh");
+    case "clear-admin":
+      try {
+        await invoke("ut2004_clear_requires_admin");
+        say("UT2004 now starts without the Windows prompt.");
+      } catch (err) {
+        say(errorText(err), true);
+      }
+      return read("ut2004_status");
     case "cancel":
       return invoke<void>("ut2004_cancel");
     case "patch":

@@ -61,7 +61,9 @@ pub use crate::editor_plugin::{
     plugin_dir as editor_plugin_dir, sideload_from_build as sideload_editor_plugin_from_build,
     zip_content_hash as editor_plugin_zip_content_hash, EditorPluginAction, EditorPluginDecision,
 };
-pub use crate::elevate::{dir_writable, run_elevated, shell_launch, ElevateError};
+pub use crate::elevate::{
+    dir_writable, run_elevated, shell_launch, shell_launch_args, ElevateError,
+};
 pub use crate::error::{Result, StateError};
 pub use crate::extract::{
     extract_zip, find_editor_exe, find_installer_exe, total_uncompressed_size, ExtractError,
