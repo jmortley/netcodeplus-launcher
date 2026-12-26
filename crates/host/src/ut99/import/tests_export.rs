@@ -1465,6 +1465,43 @@ fn the_export_checks_again_what_it_reads_after_the_click() {
     );
 }
 
+/// The Borderless fullscreen box never stops an export, ticked or not, and
+/// the refusal names ICBIND by its name.
+#[test]
+fn the_screen_mode_does_not_stop_the_export() {
+    use crate::ut99::tune;
+    let source = source_install();
+    let windows = export::Gate {
+        client: crate::ut99::check::Client::Windows,
+        ..gate()
+    };
+    set_game(&source, "WinDrv.WindowsClient", "StartupFullscreen", "True");
+    for edits in [
+        tune::borderless_edits(2560, 1440).to_vec(),
+        tune::fullscreen_edits().to_vec(),
+    ] {
+        tune::apply_in_build(&source.system(), &edits).unwrap();
+        export::ready(&source.root, windows).unwrap();
+    }
+    let icbind = "ICBINDx11Drv.ICBINDx11RenderDevice";
+    let mut list = PG_CHECKED.clone();
+    list.push(crate::ut99::check::Checked {
+        section: icbind.into(),
+        ..list[0].clone()
+    });
+    set_game(&source, icbind, "UseVSync", "True");
+    let err = export::ready(
+        &source.root,
+        export::Gate {
+            checked: &list,
+            ..windows
+        },
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("(1 setting: ICBIND: UseVSync)"), "{err}");
+}
+
 #[test]
 fn a_long_refusal_names_the_first_three_and_counts_the_rest() {
     let source = source_install();
@@ -1493,7 +1530,7 @@ fn a_long_refusal_names_the_first_three_and_counts_the_rest() {
         },
     );
     assert!(
-        err.starts_with("Your settings don't pass PG's settings check, so they can't be exported (14 settings: Direct3D 11: UseVSync, OpenGL: SwapInterval, Vulkan: UseVSync, and 11 more)."),
+        err.starts_with("Your settings don't pass PG's settings check, so they can't be exported (14 settings: Direct3D 11: UseVSync, OpenGL: SwapInterval, ICBIND: UseVSync, and 11 more)."),
         "{err}"
     );
 }

@@ -384,7 +384,7 @@ fn unknown_sentence(names: &[String]) -> String {
 /// a renderer's section ("Direct3D 9: SwapInterval").
 fn label(section: &str, key: &str) -> String {
     match tune::renderer(section) {
-        Some(r) => format!("{}: {key}", r.label.trim_end_matches(" (default)")),
+        Some(r) => format!("{}: {key}", r.name()),
         None => key.to_string(),
     }
 }

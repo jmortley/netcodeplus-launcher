@@ -12,7 +12,7 @@ use ncp_manifest::Sha256Digest;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::install::Ut99Offer;
+use super::install::{Ut99Offer, Ut99Settings};
 use super::mouse::{Ut99MouseBasis, Ut99MouseShared};
 use super::{Ut99FreshDownloads, Ut99SelectedBuild};
 
@@ -82,6 +82,72 @@ fn the_offers_the_tab_sends_are_read_as_offers() {
     assert_eq!(files, Ut99Offer::Files);
 }
 
+/// What Video & audio reads (`video-settings.json`): the renderer list, and
+/// each screen mode as the backend reads it from the game's settings on a
+/// 2560 x 1440 desktop. The calls the Borderless fullscreen box sends are
+/// read as the command reads them.
+#[test]
+fn video_and_audio_reads_what_the_backend_sends() {
+    use ncp_host::ut99::ini::IniDoc;
+    use ncp_host::ut99::pc::Display;
+    use ncp_host::ut99::tune::GameSettings;
+
+    /// The arguments of `ut99_set_borderless`, as the command takes them.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SetBorderless {
+        enabled: bool,
+    }
+
+    let _serial = crate::ut99::content::tests::GLOBALS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let icbind = "ICBINDx11Drv.ICBINDx11RenderDevice";
+    let state = |client: &str, (width, height): (u32, u32), fullscreen: &str, borderless: &str| {
+        let ini = format!(
+            "[Engine.Engine]\r\nGameRenderDevice={icbind}\r\nWindowedRenderDevice={icbind}\r\n\
+             RenderDevice={icbind}\r\nViewportManager={client}\r\n\r\n[WinDrv.WindowsClient]\r\n\
+             WindowedViewportX={width}\r\nWindowedViewportY={height}\r\n\
+             StartupFullscreen={fullscreen}\r\nStartupBorderless={borderless}\r\n\
+             FrameRateLimit=0\r\n\r\n[ALAudio.ALAudioSubsystem]\r\nUseHRTF=Enable\r\n"
+        );
+        let desktop = Display {
+            width: 2560,
+            height: 1440,
+            current_hz: 165,
+            max_hz: 165,
+        };
+        Ut99Settings::from_game(
+            &GameSettings::read(&IniDoc::parse(ini.as_bytes())),
+            Some(&desktop),
+        )
+    };
+    let windows = "WinDrv.WindowsClient";
+    let sent = serde_json::json!({
+        "fullscreen": state(windows, (1280, 720), "True", "False"),
+        "borderless": state(windows, (2560, 1440), "False", "True"),
+        "window": state(windows, (1280, 720), "False", "False"),
+        "sdl": state("SDLDrv.SDLClient", (1280, 720), "True", "False"),
+    });
+    let mut all = read("video-settings.json");
+    if std::env::var_os("NCP_WIRE_WRITE").is_some() {
+        all["settings"] = sent;
+        let text = serde_json::to_string_pretty(&all).expect("JSON") + "\n";
+        fs::write(fixture("video-settings.json"), text).expect("write the fixture");
+        return;
+    }
+    assert_eq!(
+        all["settings"], sent,
+        "tests/wire/video-settings.json is not what the backend sends; run this test with NCP_WIRE_WRITE=1 to write it"
+    );
+    for (name, on) in [("tick", true), ("untick", false)] {
+        let call = &all["calls"][name];
+        assert_eq!(call["command"], "ut99_set_borderless");
+        let args: SetBorderless = serde_json::from_value(call["args"].clone()).expect("args");
+        assert_eq!(args.enabled, on);
+    }
+}
+
 /// The arguments of `ut99_set_mouse`, as the command takes them.
 #[derive(Deserialize)]
 struct SetMouse {
@@ -128,6 +194,57 @@ fn the_mouse_apply_the_tab_sends_is_read_by_the_command() {
             "{}",
             case["name"]
         );
+    }
+}
+
+/// The arguments of `ut99_mouse_from_ut2004`, as the command takes them; an
+/// argument it does not take is refused here.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FromUt2004 {
+    sensitivity: f64,
+    fov: f64,
+    speed: f64,
+    dpi: Option<u32>,
+    shared: Ut99MouseShared,
+    shown: Option<Ut99MouseBasis>,
+}
+
+/// Each "Match UT2004" the tab sends (`mouse-ut2004.json`), previewed and
+/// applied, is read by the two commands with its values as sent.
+#[test]
+fn the_ut2004_match_the_tab_sends_is_read_by_the_command() {
+    let cases = read("mouse-ut2004.json");
+    let cases = cases["cases"].as_array().expect("cases");
+    assert!(!cases.is_empty());
+    for case in cases {
+        for (call, command) in [
+            ("preview", "ut99_preview_mouse_from_ut2004"),
+            ("apply", "ut99_mouse_from_ut2004"),
+        ] {
+            let name = &case["name"];
+            let call = &case[call];
+            assert_eq!(call["command"], command, "{name}");
+            let args = &call["args"];
+            let got: FromUt2004 =
+                serde_json::from_value(args.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(Some(got.sensitivity), args["sensitivity"].as_f64());
+            assert_eq!(Some(got.fov), args["fov"].as_f64());
+            assert_eq!(Some(got.speed), args["speed"].as_f64());
+            assert_eq!(got.dpi.map(u64::from), args["dpi"].as_u64());
+            assert_eq!(got.shared.fov, args["shared"]["fov"].as_f64());
+            assert_eq!(got.shared.turn_speed, args["shared"]["turnSpeed"].as_f64());
+            assert_eq!(got.shared.look_speed, args["shared"]["lookSpeed"].as_f64());
+            assert_eq!(
+                serde_json::to_value(got.shared.mode).expect("JSON"),
+                args["shared"]["mode"]
+            );
+            // The preview sends no basis.
+            assert_eq!(
+                serde_json::to_value(&got.shown).expect("JSON"),
+                args.get("shown").cloned().unwrap_or(Value::Null)
+            );
+        }
     }
 }
 

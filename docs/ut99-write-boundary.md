@@ -110,7 +110,7 @@ Every primitive takes the guard and a `Dest` of the same guard:
 | Policy | Function | Old file | Used by |
 |---|---|---|---|
 | New | `place_new(&Closed<'a>, tmp, &Dest<'a>)` | must be free; no-replace move | content single files and mod sets (`move_in`), preset packages, import packs |
-| Atomic | `replace_atomic(&Closed<'a>, tmp, &Dest<'a>)` | replaced in one rename; never absent | every settings ini write of the game in use (`tune::apply`: renderer, 3D audio, frame cap, mouse, Use PG's value, required settings, practice session; import, Restore PG settings) |
+| Atomic | `replace_atomic(&Closed<'a>, tmp, &Dest<'a>)` | replaced in one rename; never absent | every settings ini write of the game in use (`tune::apply`: renderer, screen mode, 3D audio, frame cap, mouse, Use PG's value, required settings, practice session; import, Restore PG settings) |
 | Kept | `replace_keeping(&Closed<'a>, tmp, old: &Dest<'a>, new: &Dest<'a>, keep, place)` (crate) | `keep` (`switch::keep_aside`, which makes its kept destination with `in_root("kept/…")`) moves it to `kept/` with no-replace; put back to `old` on failure | Repair (`replace_differing`) |
 | AsideUntilSetIn | `replace_set(&Closed<'a>, Vec<SetFile<'a>>)` (`SetFile { tmp, dest: Dest<'a> }`) | each moved aside beside its file under an own name; all put back on failure; asides deleted only after the last new file is in | runtime DLLs (`vcruntime::commit_files` makes each `Dest` inside the boundary) |
 

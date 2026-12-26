@@ -1018,7 +1018,7 @@ fn switch(old: &OldFolder, target: &Target) -> Option<(Row, Target)> {
             "{}{} was played with {}.",
             picked[..1].to_ascii_uppercase(),
             &picked[1..],
-            wanted.label
+            wanted.name()
         )],
         question: None,
     };

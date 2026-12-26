@@ -44,16 +44,44 @@ export function fovBox(now: FovReading, mode: FovMode): string {
   return now.flip_fov === null ? "" : String(Number(now.flip_fov.toFixed(2)));
 }
 
-// The editor's two ways: the distance (or the game's sensitivity), or UT4.
-export type Way = "cm" | "ut4";
-// What Apply sends: a distance, a UT4 sensitivity, or the game's own
-// sensitivity.
-export type Command = "cm" | "ut4" | "game";
+// The editor's ways, in the order of its tabs: the distance (or the game's
+// sensitivity), UT4, or UT2004.
+export const WAYS = ["cm", "ut4", "ut2004"] as const;
+export type Way = (typeof WAYS)[number];
+
+// The way a key moves to in the tab list from `way`: the arrows to the one
+// beside it (staying at either end), Home and End to the first and last;
+// null for any other key.
+export function wayForKey(way: Way, key: string): Way | null {
+  const i = WAYS.indexOf(way);
+  switch (key) {
+    case "ArrowLeft":
+      return WAYS[Math.max(i - 1, 0)];
+    case "ArrowRight":
+      return WAYS[Math.min(i + 1, WAYS.length - 1)];
+    case "Home":
+      return WAYS[0];
+    case "End":
+      return WAYS[WAYS.length - 1];
+    default:
+      return null;
+  }
+}
+
+// What Apply sends: a distance, a UT4 or UT2004 sensitivity, or the game's
+// own sensitivity.
+export type Command = Way | "game";
 export const COMMANDS: Record<Command, { set: string; preview: string }> = {
   cm: { set: "ut99_set_mouse", preview: "ut99_preview_mouse" },
   ut4: { set: "ut99_mouse_from_ut4", preview: "ut99_preview_mouse_from_ut4" },
+  ut2004: { set: "ut99_mouse_from_ut2004", preview: "ut99_preview_mouse_from_ut2004" },
   game: { set: "ut99_set_game_sensitivity", preview: "ut99_preview_game_sensitivity" },
 };
+
+// UT2004's own values (its DefUser.ini): the mouse speed its box starts
+// with, and the field of view an empty box stands for.
+export const UT2004_STOCK_SPEED = "2";
+export const UT2004_STOCK_FOV = 90;
 
 // What the card's boxes hold and which of them the player typed in since
 // the last Apply that went through (ut99-sens.ts's `mouse`).
@@ -63,6 +91,9 @@ export interface MouseBoxes {
   gameSens: string;
   ut4Sensitivity: string;
   ut4Fov: string;
+  ut2004Sensitivity: string;
+  ut2004Fov: string;
+  ut2004Speed: string;
   fov: string;
   turnSpeed: string;
   lookSpeed: string;
@@ -147,6 +178,15 @@ export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | nu
     if (ut4Fov === null) return "Type your UT4 field of view.";
     return { command: "ut4", args: { sensitivity, fov: ut4Fov, dpi: dpiOf(m.dpi), shared }, shown };
   }
+  if (way === "ut2004") {
+    const sensitivity = typedNumber(m.ut2004Sensitivity);
+    const ut2004Fov = typedNumber(m.ut2004Fov) ?? (m.ut2004Fov.trim() === "" ? UT2004_STOCK_FOV : null);
+    const speed = typedNumber(m.ut2004Speed);
+    if (sensitivity === null) return "Type your UT2004 sensitivity.";
+    if (ut2004Fov === null) return "Type your UT2004 field of view.";
+    if (speed === null) return "Type your UT2004 mouse speed.";
+    return { command: "ut2004", args: { sensitivity, fov: ut2004Fov, speed, dpi: dpiOf(m.dpi), shared }, shown };
+  }
   if (sendsSens) {
     const sensitivity = typedNumber(m.gameSens);
     if (sensitivity === null) return "Type the game's sensitivity.";
@@ -170,7 +210,8 @@ export function mouseRequest(way: Way, m: MouseBoxes, basis: Ut99MouseBasis | nu
 // or, on the distance way with neither linked box typed in, a shared box
 // was typed in (the turn the file gives is kept, with or without a DPI).
 export function previewWanted(way: Way, m: MouseBoxes): boolean {
-  const field = way === "ut4" ? m.ut4Sensitivity : m.last === "sens" ? m.gameSens : m.cm;
+  const distance = m.last === "sens" ? m.gameSens : m.cm;
+  const field = { cm: distance, ut4: m.ut4Sensitivity, ut2004: m.ut2004Sensitivity }[way];
   if (field.trim() !== "") return true;
   return way === "cm" && m.last === null && (m.fovTyped || m.turnSpeedTyped || m.lookSpeedTyped || m.fovModeTyped);
 }

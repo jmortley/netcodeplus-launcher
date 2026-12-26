@@ -101,6 +101,11 @@ import {
   type Ut99RestoreRefusal,
   type OfferSource,
   type Ut99PreviousBuild,
+  borderlessBox,
+  rendererName,
+  setBorderlessCall,
+  RENDERER_GUIDE,
+  type Ut99Settings,
 } from "../../src/ut99-wire.js";
 
 const read = (name: string): unknown => JSON.parse(readFileSync(`tests/wire/${name}`, "utf8"));
@@ -112,6 +117,37 @@ const mouse = read("mouse-apply.json") as {
   basis: Ut99MouseBasis;
   cases: { name: string; boxes: MouseBoxes; call: unknown }[];
 };
+const video = read("video-settings.json") as {
+  settings: Record<"fullscreen" | "borderless" | "window" | "sdl", Ut99Settings>;
+  calls: { tick: unknown; untick: unknown };
+};
+
+test("the Borderless fullscreen box shows how the game starts and sends what the command reads", () => {
+  const box = (name: keyof typeof video.settings) => borderlessBox(video.settings[name].screen_mode);
+  assert.deepEqual(box("fullscreen"), { checked: false, note: null });
+  assert.deepEqual(box("borderless"), { checked: true, note: null });
+  assert.deepEqual(box("window"), {
+    checked: false,
+    note: "The game is set to run in a window. Tick this box for borderless fullscreen.",
+  });
+  // The game doesn't use its Windows client: no box.
+  assert.equal(box("sdl"), null);
+  assert.deepEqual(setBorderlessCall(true), video.calls.tick);
+  assert.deepEqual(setBorderlessCall(false), video.calls.untick);
+});
+
+test("the renderer list starts with ICBIND, and the guide gives the same order", () => {
+  const { renderers } = video.settings.fullscreen;
+  assert.deepEqual(
+    renderers.map((r) => r.label),
+    ["ICBIND (default)", "Vulkan", "Direct3D 11", "OpenGL", "XOpenGL", "Direct3D 9"],
+  );
+  const names = renderers.map((r) => rendererName(renderers, r.id));
+  assert.equal(names[0], "ICBIND");
+  assert.equal(RENDERER_GUIDE[0].order, names.slice(0, 5).join(" → "));
+  assert.equal(rendererName(renderers, " icbindx11drv.icbindx11renderdevice"), "ICBIND");
+  assert.equal(rendererName(renderers, "SoftDrv.SoftwareRenderDevice"), "SoftDrv.SoftwareRenderDevice");
+});
 
 test("Install and Update offer the selected build, or files only when it is current", () => {
   const build = offerOf({ selected, up_to_date: false }, null, false);

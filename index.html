@@ -102,7 +102,7 @@
               </button>
             </div>
             <button class="nav" data-nav="ut99" id="nav-ut99" type="button" style="display:none">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7" /><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" /></svg>
+              <span class="nav-ico nav-ico-ut99" aria-hidden="true"></span>
               UT99
             </button>
             <button class="nav" data-nav="ut2004" id="nav-ut2004" type="button" style="display:none">
@@ -228,7 +228,11 @@
           <section id="view-ut99" class="view">
             <div class="ut99-header">
               <h2>Unreal Tournament <span>1999</span></h2>
-              <button type="button" id="ut99-help-toggle" class="link-btn">Help</button>
+              <div class="ut99-header-links">
+                <span class="src">The home of UT99 pugs, cups and ladders</span>
+                <button type="button" class="btn btn-discord" data-extlink="https://discord.gg/Rbun5RYrfg">Join the PassionateGaming Discord</button>
+                <button type="button" id="ut99-help-toggle" class="link-btn">Help</button>
+              </div>
             </div>
             <div id="ut99-panel">Loading…</div>
             <div id="ut99-help" hidden></div>

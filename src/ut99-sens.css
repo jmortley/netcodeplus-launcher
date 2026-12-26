@@ -85,6 +85,20 @@
   gap: 8px;
   margin-top: 16px;
 }
+/* The three ways to set it stay on one line. */
+#ut99-mouse .ut99-sens-actions {
+  flex-wrap: nowrap;
+}
+/* Narrow side padding so the labels fit at the narrowest two-column width;
+   a label that still does not fit is cut inside its own button. */
+#ut99-mouse .ut99-sens-actions > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: .5rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Editor: segmented choice, one way's fields, Apply / Done. */
 #ut99-mouse .ut99-sens-editor {

@@ -18,7 +18,7 @@ pub enum Renderer {
 }
 
 impl Renderer {
-    /// Every renderer, in the order of the launcher's renderer list.
+    /// Every renderer, in the order the import lists their settings.
     pub const ALL: [Self; 6] = [
         Self::D3d11,
         Self::Vulkan,

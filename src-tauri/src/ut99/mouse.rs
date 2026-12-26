@@ -1,8 +1,8 @@
 //! The UT99 tab's mouse row: how far the installed game turns per mouse
 //! movement (cm/360 at the player's DPI), setting it from a typed cm/360,
-//! from the player's UT4 sensitivity or from the game's own sensitivity
-//! typed as it is, at the field of view and the two mouse speeds the file
-//! holds or ones the player types.
+//! from the player's UT4 or UT2004 sensitivity or from the game's own
+//! sensitivity typed as it is, at the field of view and the two mouse
+//! speeds the file holds or ones the player types.
 //!
 //! Everything the turn depends on (sensitivity, field of view and its mode,
 //! the screen size Hor+ widens for, the `MouseX` and `MouseY` speeds) is
@@ -23,8 +23,8 @@
 //! game is closed: it saves its settings when it closes and would undo the
 //! change.
 //!
-//! The cm/360 and UT4 ways work the sensitivity out for the left and right
-//! speed; up and down then turn as their own speed gives.
+//! The cm/360, UT4 and UT2004 ways work the sensitivity out for the left and
+//! right speed; up and down then turn as their own speed gives.
 //!
 //! The row's boxes the player has not typed in show what the file held when
 //! it was read ([`Ut99MouseStatus::basis`]). A change built on them sends
@@ -42,6 +42,7 @@
 //! UT4 keeps its sensitivity and field of view in a binary profile
 //! (`user_profile_*.local`, synced with the player's account) that the
 //! launcher does not read, so the player types both.
+//! UT2004's sensitivity, field of view and mouse speed are typed too.
 
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -80,6 +81,15 @@ const UT4_SENSITIVITY: RangeInclusive<f64> = 0.05..=10.0;
 /// The UT4 field of view the row takes: UT4's own limits
 /// (`FOV_CONFIG_MIN`, `FOV_CONFIG_MAX`).
 const UT4_FOV: RangeInclusive<f64> = 80.0..=120.0;
+
+/// The UT2004 sensitivity the row takes: what the conversions take
+/// ([`sens::Quantity::Ut2004Sensitivity`]). The game takes any number from 0
+/// up, also below what its settings menu offers.
+const UT2004_SENSITIVITY: RangeInclusive<f64> = 0.000_001..=10_000.0;
+
+/// The UT2004 field of view the row takes: what UT2004 takes online (its
+/// `fov` command refuses less than 80 there and clamps to 170).
+const UT2004_FOV: RangeInclusive<f64> = 80.0..=170.0;
 
 /// The UT99 field of view the row takes in Stretch, where the number is the
 /// angle drawn: what the game takes online ([`fov_taken`]; 469f
@@ -196,7 +206,7 @@ const UT99_SENSITIVITY: RangeInclusive<f64> = 0.000_001..=10_000.0;
 /// ([`sens::Quantity::AxisSpeed`]).
 const SPEED: RangeInclusive<f64> = 0.001..=1000.0;
 
-/// The row's boxes shared by all three ways, each as the player typed it;
+/// The row's boxes shared by every way, each as the player typed it;
 /// `None` keeps what the file holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -390,6 +400,15 @@ enum Target {
         fov: f64,
         dpi: Option<u32>,
     },
+    /// UT2004's `MouseSensitivity` at its field of view and `MouseX` speed,
+    /// with the DPI when the player typed one (only for the message: it
+    /// cancels out).
+    Ut2004 {
+        sensitivity: f64,
+        fov: f64,
+        speed: f64,
+        dpi: Option<u32>,
+    },
     /// The game's own `MouseSensitivity`, with the DPI when the player typed
     /// one (only for the turn shown).
     Game { sensitivity: f64, dpi: Option<u32> },
@@ -398,7 +417,19 @@ enum Target {
 impl Target {
     fn dpi(self) -> Option<u32> {
         match self {
-            Self::Cm360 { dpi, .. } | Self::Ut4 { dpi, .. } | Self::Game { dpi, .. } => dpi,
+            Self::Cm360 { dpi, .. }
+            | Self::Ut4 { dpi, .. }
+            | Self::Ut2004 { dpi, .. }
+            | Self::Game { dpi, .. } => dpi,
+        }
+    }
+
+    /// The other game whose turn is matched, as the player knows it.
+    fn matched_game(self) -> Option<&'static str> {
+        match self {
+            Self::Ut4 { .. } => Some("UT4"),
+            Self::Ut2004 { .. } => Some("UT2004"),
+            Self::Cm360 { .. } | Self::Game { .. } => None,
         }
     }
 
@@ -407,6 +438,7 @@ impl Target {
         match self {
             Self::Cm360 { .. } => "distance",
             Self::Ut4 { .. } => "ut4",
+            Self::Ut2004 { .. } => "ut2004",
             Self::Game { .. } => "game_sensitivity",
         }
     }
@@ -429,6 +461,15 @@ impl Target {
                 "dpi={} ut4_sensitivity={sensitivity} ut4_fov={fov}",
                 or_none(dpi.map(f64::from))
             ),
+            Self::Ut2004 {
+                sensitivity,
+                fov,
+                speed,
+                dpi,
+            } => format!(
+                "dpi={} ut2004_sensitivity={sensitivity} ut2004_fov={fov} ut2004_speed={speed}",
+                or_none(dpi.map(f64::from))
+            ),
             Self::Game { sensitivity, dpi } => format!(
                 "dpi={} sensitivity={sensitivity}",
                 or_none(dpi.map(f64::from))
@@ -447,10 +488,10 @@ impl Target {
     }
 
     /// Refuse what the row does not take. The game's own sensitivity and the
-    /// UT4 way need no DPI: one the row does not take only means no turn is
-    /// shown (and none is remembered). A typed distance needs a DPI; a
-    /// distance kept from the file needs none and is not held to the typed
-    /// limits.
+    /// UT4 and UT2004 ways need no DPI: one the row does not take only means
+    /// no turn is shown (and none is remembered). A typed distance needs a
+    /// DPI; a distance kept from the file needs none and is not held to the
+    /// typed limits.
     fn check(self) -> Result<Self, String> {
         let checked = match self {
             Self::Game { sensitivity, dpi } => Self::Game {
@@ -464,6 +505,17 @@ impl Target {
             } => Self::Ut4 {
                 sensitivity,
                 fov,
+                dpi: dpi.filter(|d| DPI.contains(d)),
+            },
+            Self::Ut2004 {
+                sensitivity,
+                fov,
+                speed,
+                dpi,
+            } => Self::Ut2004 {
+                sensitivity,
+                fov,
+                speed,
                 dpi: dpi.filter(|d| DPI.contains(d)),
             },
             other => other,
@@ -501,6 +553,23 @@ impl Target {
                 "Type your UT4 field of view, from {} to {}.",
                 UT4_FOV.start(),
                 UT4_FOV.end()
+            )),
+            Self::Ut2004 { sensitivity, .. } if !UT2004_SENSITIVITY.contains(&sensitivity) => {
+                Err(format!(
+                    "Type your UT2004 sensitivity, from {} to {}.",
+                    UT2004_SENSITIVITY.start(),
+                    UT2004_SENSITIVITY.end()
+                ))
+            }
+            Self::Ut2004 { fov, .. } if !UT2004_FOV.contains(&fov) => Err(format!(
+                "Type your UT2004 field of view, from {} to {}.",
+                UT2004_FOV.start(),
+                UT2004_FOV.end()
+            )),
+            Self::Ut2004 { speed, .. } if !SPEED.contains(&speed) => Err(format!(
+                "Type your UT2004 mouse speed, from {} to {}.",
+                SPEED.start(),
+                SPEED.end()
             )),
             Self::Game { sensitivity, .. } if !UT99_SENSITIVITY.contains(&sensitivity) => {
                 Err(format!(
@@ -658,6 +727,12 @@ impl Plan {
             Target::Ut4 {
                 sensitivity, fov, ..
             } => at.sensitivity_from_ut4(sensitivity, fov),
+            Target::Ut2004 {
+                sensitivity,
+                fov,
+                speed,
+                ..
+            } => at.sensitivity_from_ut2004(sensitivity, fov, speed),
             Target::Game { sensitivity, .. } => Ok(sensitivity),
         }
         .map_err(|e| format!("That gives no sensitivity the game can use ({e})."))?;
@@ -762,9 +837,9 @@ impl Plan {
     }
 
     /// "1.248845: 44.38 cm/360 at 1600 DPI, mouse speed 1, field of view
-    /// 110", with "the same turn as in UT4" for a UT4 target, "about"
-    /// before an approximate turn, and up and down's distance and speed in
-    /// brackets when they turn at another rate.
+    /// 110", with "the same turn as in UT4" (or UT2004) for a target that
+    /// matches that game, "about" before an approximate turn, and up and
+    /// down's distance and speed in brackets when they turn at another rate.
     fn summary(&self) -> String {
         let speed = self.at.turn_speed;
         let fov = self.fov_words();
@@ -791,13 +866,11 @@ impl Plan {
             Some(l) => format!("mouse speed {speed} (up/down {})", l.speed),
             None => format!("mouse speed {speed}"),
         };
-        let same_as_ut4 = match self.target {
-            Target::Ut4 { .. } if self.inexact.is_empty() => " the same turn as in UT4,",
-            Target::Ut4 { .. } => " about the same turn as in UT4,",
-            Target::Cm360 { .. } | Target::Game { .. } => "",
-        };
+        let same_as = self.target.matched_game().map_or_else(String::new, |game| {
+            format!(" {about}the same turn as in {game},")
+        });
         format!(
-            "{}:{same_as_ut4} {turn}{speeds}, field of view {fov}",
+            "{}:{same_as} {turn}{speeds}, field of view {fov}",
             self.text()
         )
     }
@@ -1131,6 +1204,33 @@ pub fn ut99_mouse_from_ut4(
     )
 }
 
+/// Set the installed game's `MouseSensitivity` to turn left and right as
+/// far per mouse movement as UT2004 `MouseSensitivity` `sensitivity` at
+/// UT2004 field of view `fov` and `MouseX` speed `speed`, with `shared`,
+/// `dpi` and `shown` as for [`ut99_mouse_from_ut4`].
+#[tauri::command]
+pub fn ut99_mouse_from_ut2004(
+    app: AppHandle,
+    sensitivity: f64,
+    fov: f64,
+    speed: f64,
+    dpi: Option<u32>,
+    shared: Ut99MouseShared,
+    shown: Option<Ut99MouseBasis>,
+) -> Result<Ut99MouseChange, String> {
+    change(
+        &app,
+        Target::Ut2004 {
+            sensitivity,
+            fov,
+            speed,
+            dpi,
+        },
+        shared,
+        shown.as_ref(),
+    )
+}
+
 /// Set the installed game's `MouseSensitivity` to `sensitivity` as typed,
 /// with `shared` as for [`ut99_set_mouse`]. `dpi`, when it is one the row
 /// takes, is remembered and gives the turn in the message; another one is
@@ -1176,6 +1276,29 @@ pub fn ut99_preview_mouse_from_ut4(
         Target::Ut4 {
             sensitivity,
             fov,
+            dpi,
+        },
+        shared,
+    )
+}
+
+/// What [`ut99_mouse_from_ut2004`] would write now, without writing
+/// anything.
+#[tauri::command]
+pub fn ut99_preview_mouse_from_ut2004(
+    app: AppHandle,
+    sensitivity: f64,
+    fov: f64,
+    speed: f64,
+    dpi: Option<u32>,
+    shared: Ut99MouseShared,
+) -> Result<Ut99MousePreview, String> {
+    preview(
+        &state::path(&app)?,
+        Target::Ut2004 {
+            sensitivity,
+            fov,
+            speed,
             dpi,
         },
         shared,
@@ -1548,6 +1671,128 @@ pub(super) mod tests {
             "Your sensitivity is already 1.248845: the same turn as in UT4, 44.38 cm/360 at 1600 DPI, mouse speed 1, field of view 110. Nothing changed."
         );
         assert_eq!(mouse_status(&state_file, None).unwrap().dpi, Some(1600));
+    }
+
+    /// UT2004 0.16331097 at field of view 101 and mouse speed 2: 44.38
+    /// cm/360 at 1600 DPI (sens.alde.dev).
+    fn ut2004_match(dpi: Option<u32>) -> Target {
+        Target::Ut2004 {
+            sensitivity: 0.163_310_97,
+            fov: 101.0,
+            speed: 2.0,
+            dpi,
+        }
+    }
+
+    #[test]
+    fn ut2004_sensitivity_needs_no_dpi() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_dir, state_file, ini) = installed_with(USER_INI);
+        let p = preview(&state_file, ut2004_match(None), KEEP)
+            .unwrap()
+            .after
+            .unwrap();
+        assert_eq!((p.sensitivity.as_str(), p.cm360), ("1.248845", None));
+        assert_eq!(fs::read_to_string(&ini).unwrap(), USER_INI);
+        // A DPI out of range neither stops the change nor is remembered.
+        let msg = set_mouse(&state_file, ut2004_match(Some(50)), KEEP, None, |_| false).unwrap();
+        assert_eq!(
+            msg,
+            "Sensitivity set to 1.248845: the same turn as in UT2004, mouse speed 1, field of view 110."
+        );
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            USER_INI.replace("MouseSensitivity=6.000000", "MouseSensitivity=1.248845")
+        );
+        assert_eq!(mouse_status(&state_file, None).unwrap().dpi, None);
+        let msg = set_mouse(&state_file, ut2004_match(Some(1600)), KEEP, None, |_| false).unwrap();
+        assert_eq!(
+            msg,
+            "Your sensitivity is already 1.248845: the same turn as in UT2004, 44.38 cm/360 at 1600 DPI, mouse speed 1, field of view 110. Nothing changed."
+        );
+        assert_eq!(mouse_status(&state_file, None).unwrap().dpi, Some(1600));
+    }
+
+    /// In Hor+ a UT2004 match gives the turn at the angle drawn on the
+    /// screen, not at the 4:3 number; and it is refused while the game runs
+    /// or when the file changed since the row showed it.
+    #[test]
+    fn a_ut2004_match_follows_hor_plus_and_the_same_checks() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_dir, state_file, ini) = installed_at(&hor_plus_90(), &game_at(2560, 1440));
+        let shown = mouse_status(&state_file, None).unwrap();
+        let drawn = shown.now.as_ref().unwrap().fov;
+        assert!(drawn > 106.0, "{drawn}");
+        let want =
+            sens::ut99_sensitivity_text(sens::ut99_sensitivity(44.38, 1600.0, drawn, 1.0).unwrap());
+        let start = fs::read_to_string(&ini).unwrap();
+        let target = ut2004_match(None);
+        let err = set_mouse(&state_file, target, KEEP, None, |_| true).unwrap_err();
+        assert!(err.contains("Close Unreal Tournament"), "{err}");
+        assert_eq!(fs::read_to_string(&ini).unwrap(), start);
+        let changed = start.replace("MouseSensitivity=6.000000", "MouseSensitivity=5.000000");
+        fs::write(&ini, &changed).unwrap();
+        let err =
+            set_mouse(&state_file, target, KEEP, shown.basis.as_ref(), |_| false).unwrap_err();
+        assert_eq!(err, CHANGED);
+        assert_eq!(fs::read_to_string(&ini).unwrap(), changed);
+        set_mouse(&state_file, target, KEEP, None, |_| false).unwrap();
+        assert_eq!(
+            fs::read_to_string(&ini).unwrap(),
+            changed.replace(
+                "MouseSensitivity=5.000000",
+                &format!("MouseSensitivity={want}")
+            )
+        );
+    }
+
+    #[test]
+    fn a_ut2004_match_is_logged_with_what_was_sent() {
+        assert_eq!(ut2004_match(None).way(), "ut2004");
+        assert_eq!(
+            ut2004_match(Some(1600)).typed(KEEP),
+            "dpi=1600 ut2004_sensitivity=0.16331097 ut2004_fov=101 ut2004_speed=2 fov=none speed_left_right=none speed_up_down=none"
+        );
+    }
+
+    #[test]
+    fn a_ut2004_value_out_of_range_is_named() {
+        let ut2004 = |sensitivity, fov, speed| Target::Ut2004 {
+            sensitivity,
+            fov,
+            speed,
+            dpi: None,
+        };
+        for (target, why) in [
+            (
+                ut2004(0.0, 90.0, 2.0),
+                "Type your UT2004 sensitivity, from 0.000001 to 10000.",
+            ),
+            (
+                ut2004(f64::NAN, 90.0, 2.0),
+                "Type your UT2004 sensitivity, from 0.000001 to 10000.",
+            ),
+            (
+                ut2004(1.0, 79.0, 2.0),
+                "Type your UT2004 field of view, from 80 to 170.",
+            ),
+            (
+                ut2004(1.0, 90.0, 0.0),
+                "Type your UT2004 mouse speed, from 0.001 to 1000.",
+            ),
+            (
+                ut2004(1.0, 90.0, -2.0),
+                "Type your UT2004 mouse speed, from 0.001 to 1000.",
+            ),
+        ] {
+            assert_eq!(target.check(), Err(why.to_string()));
+        }
+        // Below UT2004's own menu, but a value the game takes.
+        assert!(ut2004(0.0009, 90.0, 2.0).check().is_ok());
     }
 
     #[test]
