@@ -1077,6 +1077,53 @@ body {
   height: 20px;
   flex: 0 0 auto;
 }
+/* The UT4 row's mark: the UE4 logo as a mask, so it takes the row's colour
+   like the drawn icons do. A little larger than those, as it is a filled disc. */
+.nav-ico-ue4 {
+  width: 24px;
+  height: 24px;
+  margin: -2px;
+  background: currentColor;
+  -webkit-mask: url("./assets/ue4-mark.png") center / contain no-repeat;
+  mask: url("./assets/ue4-mark.png") center / contain no-repeat;
+}
+/* The UT4 group: a row that opens and closes the pages listed under it. */
+.nav-caret {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+.nav-fold[aria-expanded="true"] .nav-caret {
+  transform: rotate(90deg);
+}
+/* Closed while one of its pages is on screen: the row says where you are. */
+.nav-fold.lit {
+  color: var(--txt);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 21px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.nav-sub[hidden] {
+  display: none;
+}
+.nav-sub .nav {
+  font-size: 0.86rem;
+  padding: 0.52rem 0.75rem;
+  gap: 11px;
+}
+.nav-sub .nav-ico {
+  width: 17px;
+  height: 17px;
+}
 
 .content {
   flex: 1 1 auto;
@@ -1327,6 +1374,230 @@ body {
   min-width: 9rem;
   padding: 0.75rem 1.5rem;
   font-size: 1.05rem;
+}
+
+/* ---- Home, games first ----
+   One card a game, then what waits on the player, then what is live. The
+   cards are the UT99 card (.dash-ut99), drawn narrow: text above, buttons
+   below, so three sit side by side. */
+.games-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(262px, 1fr));
+  gap: 14px;
+}
+.game-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* A game this build doesn't have, or has nothing to say about yet. */
+.game-slot:has(> .dash-card[hidden]) {
+  display: none;
+}
+.games-row .dash-card.dash-ut99 {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  margin-top: 0;
+  padding: 16px 18px;
+}
+.games-row .dash-card.dash-ut99 h3 {
+  font-size: 1.1rem;
+  margin-bottom: 10px;
+}
+.games-row .dash-card.dash-ut99 h3 .grow {
+  white-space: nowrap;
+}
+.games-row .dash-ut99-row {
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: 8px;
+}
+.games-row .dash-ut99-text {
+  flex: 1 1 100%;
+  margin-bottom: 6px;
+}
+.games-row .dash-ut99 .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: flex-end;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.98rem;
+}
+/* Each game's art behind its card, faded out under the text on the left so the
+   words stay readable in both themes. The fade is measured in pixels, not as a
+   share of the card: a wide card shows the picture clearly on its right, a
+   narrow one keeps most of it behind the fade. UT4's is cut from the hero's own picture; UT99's
+   is from the splash screens the game ships; UT2004's is the tab's banner. */
+.games-row .dash-card.dash-ut99 {
+  --card-fade: linear-gradient(
+    90deg,
+    var(--panel-2) 0,
+    color-mix(in srgb, var(--panel-2) 86%, transparent) 150px,
+    color-mix(in srgb, var(--panel-2) 34%, transparent) 340px,
+    color-mix(in srgb, var(--panel-2) 10%, transparent) 100%
+  );
+  background-color: var(--panel-2);
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+#dash-ut4 {
+  background-image: var(--card-fade), url("./assets/card-ut4.jpg");
+  background-position: center, 100% 30%;
+}
+#dash-ut99 {
+  background-image: var(--card-fade), url("./assets/card-ut99.jpg");
+  background-position: center, 100% 22%;
+}
+#dash-ut2004 {
+  background-image: var(--card-fade), url("./assets/card-ut2004.jpg");
+  background-position: center, 100% 30%;
+}
+/* What sits on the picture gets a backing of its own. */
+.games-row .dash-ut99-text {
+  text-shadow:
+    0 0 2px var(--panel-2),
+    0 0 8px var(--panel-2);
+}
+.games-row .dash-card.dash-ut99 .card-link {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-2) 78%, transparent);
+}
+.games-row .dash-ut99 .ut99-secondary {
+  background: color-mix(in srgb, var(--panel-2) 88%, transparent);
+}
+/* The pin under a card: makes the top bar's Play start that game. */
+.game-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  background: transparent;
+  color: var(--txt-dim);
+  font-size: 0.8rem;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.game-pin[hidden] {
+  display: none;
+}
+.game-pin .ico {
+  width: 14px;
+  height: 14px;
+}
+.game-pin:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--txt);
+}
+.game-pin.on {
+  color: var(--accent-hi);
+  cursor: default;
+}
+.game-pin.on:hover {
+  background: transparent;
+}
+/* The two lists under the cards. */
+.home-list {
+  padding: 4px 17px;
+}
+.home-list > .src {
+  margin: 0.6rem 0;
+}
+.hrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--row-sep);
+  font-size: 0.92rem;
+}
+.hrow:first-child {
+  border-top: 0;
+}
+.hrow .grow {
+  flex: 1;
+  min-width: 0;
+}
+.hrow .btn-sm {
+  margin-top: 0;
+}
+.hrow-links {
+  gap: 18px;
+}
+.game-tag {
+  flex: 0 0 auto;
+  min-width: 3.6rem;
+  text-align: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  background: var(--row-sep);
+  color: var(--txt-dim);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+/* The top bar's Play, and the arrow that chooses its game (shown once a
+   second game is installed). */
+.topbar-play-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.topbar-play-more {
+  margin-left: 1px;
+  padding: 0.5rem 0.5rem;
+  border-radius: 0 6px 6px 0;
+}
+.topbar-play-more[hidden] {
+  display: none;
+}
+.topbar-play-more .ico {
+  width: 14px;
+  height: 14px;
+}
+.topbar-play-wrap:has(> .topbar-play-more:not([hidden])) > #topbar-play {
+  border-radius: 6px 0 0 6px;
+}
+.topbar-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  min-width: 11.5rem;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-blue);
+  border-radius: 8px;
+}
+.topbar-menu[hidden] {
+  display: none;
+}
+.topbar-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  background: transparent;
+  color: var(--txt);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  border-radius: 5px;
+}
+.topbar-menu button:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.topbar-menu .tick {
+  width: 1rem;
+  color: var(--accent-hi);
 }
 
 /* card grid */

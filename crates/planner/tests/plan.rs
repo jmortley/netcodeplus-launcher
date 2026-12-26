@@ -534,3 +534,124 @@ fn total_download_bytes_sums_across_actions() {
     .unwrap();
     assert_eq!(p.total_download_bytes(), 1000);
 }
+
+// ---------- install order ---------------------------------------------
+
+fn plan_all(paks: HashMap<String, ManifestPak>) -> UpdatePlan {
+    let manifest = manifest_with_channel("stable", paks);
+    plan(
+        &manifest,
+        "stable",
+        &LocalInstall::default(),
+        &HashSet::new(),
+    )
+    .unwrap()
+}
+
+fn order(p: &UpdatePlan) -> Vec<&str> {
+    p.install_order().iter().map(|a| a.id.as_str()).collect()
+}
+
+#[test]
+fn paks_without_dependencies_install_in_id_order() {
+    let mut paks = HashMap::new();
+    for (id, sha) in [("c", 3), ("a", 1), ("b", 2)] {
+        paks.insert(id.to_string(), make_pak(id, "1.0.0", sha, true));
+    }
+    let p = plan_all(paks);
+    assert_eq!(order(&p), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_shared_pak_installs_before_every_pak_that_depends_on_it() {
+    // The live shape: one pak carries the files the others left out, and
+    // its id sorts after some of them.
+    let mut paks = HashMap::new();
+    paks.insert(
+        "mutannouncers".to_string(),
+        make_pak("mutannouncers", "2.0.0", 1, true),
+    );
+    for (id, sha) in [("elimplus", 2), ("instagibncp", 3), ("wipeout", 4)] {
+        paks.insert(
+            id.to_string(),
+            make_pak_with_deps(id, "2.0.0", sha, true, &[("mutannouncers", ">=2.0.0")]),
+        );
+    }
+    let p = plan_all(paks);
+    assert_eq!(
+        order(&p),
+        ["mutannouncers", "elimplus", "instagibncp", "wipeout"]
+    );
+    // What the list shows is still in id order.
+    let shown: Vec<&str> = p.to_download.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(
+        shown,
+        ["elimplus", "instagibncp", "mutannouncers", "wipeout"]
+    );
+}
+
+#[test]
+fn a_chain_of_dependencies_installs_from_the_bottom_up() {
+    let mut paks = HashMap::new();
+    paks.insert(
+        "a".to_string(),
+        make_pak_with_deps("a", "1.0.0", 1, true, &[("b", ">=1.0.0")]),
+    );
+    paks.insert(
+        "b".to_string(),
+        make_pak_with_deps("b", "1.0.0", 2, true, &[("c", ">=1.0.0")]),
+    );
+    paks.insert("c".to_string(), make_pak("c", "1.0.0", 3, true));
+    let p = plan_all(paks);
+    assert_eq!(order(&p), ["c", "b", "a"]);
+}
+
+#[test]
+fn a_dependency_that_is_already_current_holds_nothing_back() {
+    let mut paks = HashMap::new();
+    paks.insert("z".to_string(), make_pak("z", "1.0.0", 9, true));
+    paks.insert(
+        "a".to_string(),
+        make_pak_with_deps("a", "1.0.0", 1, true, &[("z", ">=1.0.0")]),
+    );
+    paks.insert("b".to_string(), make_pak("b", "1.0.0", 2, true));
+    let manifest = manifest_with_channel("stable", paks);
+    let local = install(&[("z", local_pak("1.0.0", 9, "z.pak"))]);
+    let p = plan(&manifest, "stable", &local, &HashSet::new()).unwrap();
+    assert_eq!(order(&p), ["a", "b"]);
+}
+
+#[test]
+fn a_dependency_cycle_still_installs_every_pak() {
+    let mut paks = HashMap::new();
+    paks.insert(
+        "a".to_string(),
+        make_pak_with_deps("a", "1.0.0", 1, true, &[("b", ">=1.0.0")]),
+    );
+    paks.insert(
+        "b".to_string(),
+        make_pak_with_deps("b", "1.0.0", 2, true, &[("a", ">=1.0.0")]),
+    );
+    paks.insert("c".to_string(), make_pak("c", "1.0.0", 3, true));
+    let p = plan_all(paks);
+    assert_eq!(order(&p), ["c", "a", "b"]);
+}
+
+#[test]
+fn a_pak_is_blocked_by_a_failed_dependency_and_by_nothing_else() {
+    let mut paks = HashMap::new();
+    paks.insert("base".to_string(), make_pak("base", "1.0.0", 1, true));
+    paks.insert("other".to_string(), make_pak("other", "1.0.0", 2, true));
+    paks.insert(
+        "ext".to_string(),
+        make_pak_with_deps("ext", "1.0.0", 3, true, &[("base", ">=1.0.0")]),
+    );
+    let p = plan_all(paks);
+    let ext = p.to_download.iter().find(|a| a.id == "ext").unwrap();
+    let base = p.to_download.iter().find(|a| a.id == "base").unwrap();
+
+    assert_eq!(ext.blocked_by(&HashSet::new()), None);
+    assert_eq!(ext.blocked_by(&opted_out(&["other"])), None);
+    assert_eq!(ext.blocked_by(&opted_out(&["base", "other"])), Some("base"));
+    assert_eq!(base.blocked_by(&opted_out(&["ext", "other"])), None);
+}

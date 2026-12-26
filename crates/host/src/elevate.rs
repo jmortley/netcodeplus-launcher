@@ -114,6 +114,23 @@ fn join_params(args: &[String]) -> String {
         .join(" ")
 }
 
+/// Join args the way a plain spawn does: an argument is quoted only when it
+/// has to be (it is empty, or holds a space, tab or quote). A game that reads
+/// its raw command line then sees the same text either way it was started.
+#[cfg(windows)]
+fn join_params_as_spawned(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.is_empty() || a.contains([' ', '\t', '"']) {
+                quote_arg(a)
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Relaunch `exe` elevated (UAC) with `args`, wait for it, and return its exit
 /// code.
 ///
@@ -210,8 +227,22 @@ pub fn run_elevated(exe: &Path, args: &[String]) -> Result<u32, ElevateError> {
 /// [`ElevateError::Cancelled`] if the user declines the UAC prompt;
 /// [`ElevateError::Launch`] on a Win32 failure.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn shell_launch(exe: &Path, work_dir: &Path) -> Result<(), ElevateError> {
+    shell_launch_args(exe, &[], work_dir)
+}
+
+/// [`shell_launch`] with arguments for the program. Used to start a game its
+/// owner has set to "Run as administrator": a plain spawn of one fails with
+/// `ERROR_ELEVATION_REQUIRED` (740), while the shell applies the owner's own
+/// setting and shows Windows' prompt. The launcher asks for no elevation
+/// itself (the default verb, never `runas`): a program without that setting
+/// starts as usual.
+///
+/// # Errors
+/// As [`shell_launch`].
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn shell_launch_args(exe: &Path, args: &[String], work_dir: &Path) -> Result<(), ElevateError> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
 
@@ -224,21 +255,27 @@ pub fn shell_launch(exe: &Path, work_dir: &Path) -> Result<(), ElevateError> {
 
     let file = wide(&exe.to_string_lossy());
     let dir = wide(&work_dir.to_string_lossy());
+    let params = wide(&join_params_as_spawned(args));
 
-    // Zero-initialise the struct, then set only the fields we use. lpVerb /
-    // lpParameters stay NULL (default verb, no args); we don't ask for
-    // SEE_MASK_NOCLOSEPROCESS because we don't wait on or inspect the child.
+    // Zero-initialise the struct, then set only the fields we use. lpVerb
+    // stays NULL (default verb), and lpParameters too when there are no
+    // arguments; we don't ask for SEE_MASK_NOCLOSEPROCESS because we don't
+    // wait on or inspect the child.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.lpFile = file.as_ptr();
     info.lpDirectory = dir.as_ptr();
+    if !args.is_empty() {
+        info.lpParameters = params.as_ptr();
+    }
     info.nShow = SW_SHOWNORMAL;
 
     // SAFETY: `info` is fully zero-initialised then populated; cbSize is the
-    // real struct size; lpFile/lpDirectory point to NUL-terminated UTF-16
-    // buffers (`file`/`dir`) that outlive this call; lpVerb/lpParameters are
-    // NULL, which ShellExecuteExW accepts. We pass a valid `&mut info`. Without
-    // SEE_MASK_NOCLOSEPROCESS it writes no process handle back.
+    // real struct size; lpFile/lpDirectory/lpParameters point to NUL-terminated
+    // UTF-16 buffers (`file`/`dir`/`params`) that outlive this call; lpVerb is
+    // NULL, as lpParameters may be, which ShellExecuteExW accepts. We pass a
+    // valid `&mut info`. Without SEE_MASK_NOCLOSEPROCESS it writes no process
+    // handle back.
     let ok = unsafe { ShellExecuteExW(&mut info) };
     if ok == 0 {
         // SAFETY: GetLastError takes no args and only reads thread-local state.
@@ -271,9 +308,56 @@ pub fn shell_launch(_exe: &Path, _work_dir: &Path) -> Result<(), ElevateError> {
     Err(ElevateError::Unsupported)
 }
 
+/// Non-Windows stub: shell-launch is Windows-only.
+///
+/// # Errors
+/// Always [`ElevateError::Unsupported`].
+#[cfg(not(windows))]
+pub fn shell_launch_args(
+    _exe: &Path,
+    _args: &[String],
+    _work_dir: &Path,
+) -> Result<(), ElevateError> {
+    Err(ElevateError::Unsupported)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_params_are_quoted_only_when_needed() {
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        // A server address reaches the game exactly as a plain spawn passes it.
+        assert_eq!(
+            join_params_as_spawned(&args(&["66.135.17.5:7777?SpectatorOnly=1"])),
+            "66.135.17.5:7777?SpectatorOnly=1"
+        );
+        assert_eq!(
+            join_params_as_spawned(&args(&["-a", "two words", ""])),
+            "-a \"two words\" \"\""
+        );
+        assert_eq!(join_params_as_spawned(&[]), "");
+    }
+
+    /// Starts a real program through the shell, so it is not part of the
+    /// normal run: `cargo test -p ncp-host shell_launch_args -- --ignored`.
+    #[test]
+    #[ignore = "starts a real program through the shell"]
+    fn shell_launch_args_passes_its_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = std::path::PathBuf::from(std::env::var("ComSpec").unwrap());
+        let args = vec!["/c".to_string(), "echo started>marker.txt".to_string()];
+        shell_launch_args(&cmd, &args, dir.path()).unwrap();
+        let marker = dir.path().join("marker.txt");
+        for _ in 0..50 {
+            if marker.is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "started");
+    }
 
     #[test]
     fn quote_plain_arg() {

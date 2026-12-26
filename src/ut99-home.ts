@@ -41,10 +41,14 @@ export function canPlay(card: Ut99HomeCard | null): boolean {
   return !!card?.buttons.some((b) => b.action === "play" && !b.disabled);
 }
 
+export type TopbarGame = "ut4" | "ut99" | "ut2004";
+
 // The game the top bar's Play button starts: UT4, unless the player chose
-// UT99 (`saved`) and it is installed.
-export function topbarGame(ut99Installed: boolean, saved: string | null): "ut4" | "ut99" {
-  return ut99Installed && saved === "ut99" ? "ut99" : "ut4";
+// another one (`saved`) and it is installed.
+export function topbarGame(ut99Installed: boolean, saved: string | null, ut2004Installed = false): TopbarGame {
+  if (ut99Installed && saved === "ut99") return "ut99";
+  if (ut2004Installed && saved === "ut2004") return "ut2004";
+  return "ut4";
 }
 
 // The card, or null while there is nothing to say yet.

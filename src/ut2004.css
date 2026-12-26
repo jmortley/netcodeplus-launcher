@@ -1,0 +1,149 @@
+/* UT2004 tab: only what the UT99 tab's cards and rows don't already have. */
+#ut2004-panel, .ut2004-page { display: grid; gap: 14px; min-width: 0; }
+.ut2004-page[hidden], #ut2004-browser[hidden] { display: none; }
+.ut2004-page > div:empty { display: none; }
+.ut2004-top, #ut2004-discord { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ut2004-top { justify-content: space-between; }
+.ut2004-banner { margin: 0 0 14px; }
+/* A little off the top and bottom: the logo, title and player stay whole. */
+.ut2004-banner img {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-sizing: border-box;
+  aspect-ratio: 2000 / 470;
+  object-fit: cover;
+  object-position: 50% 35%;
+  border: 1px solid var(--line-blue);
+  border-radius: 10px;
+}
+#ut2004-panel > div:empty { display: none; }
+/* The PUGs belong to Overview, but a ready check and the player's team show on
+   Servers as well, without the modes. */
+#view-ut2004[data-page="browser"] #ut2004-pug:not(:has(.ut2004-ready, .ut2004-team)) { display: none; }
+#view-ut2004[data-page="browser"] .ut2004-modes { display: none; }
+#ut2004-panel button { margin: 0; }
+#ut2004-panel button:disabled { opacity: .55; cursor: not-allowed; }
+#ut2004-panel p { margin: 0 0 12px; }
+#ut2004-panel h3 { margin-bottom: 8px; }
+#ut2004-panel .src { color: var(--txt-dim); font-size: 13px; }
+#ut2004-panel .ok { margin: 0; font-weight: 500; }
+#ut2004-panel .link-btn { font-size: 13px; padding-inline: 0; }
+#ut2004-panel summary { cursor: pointer; margin-top: 8px; font-size: 13px; color: var(--accent-hi); }
+#ut2004-panel :focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; }
+#ut2004-panel input[type="checkbox"] { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+#ut2004-panel label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+#ut2004-panel input:is([type="password"], [type="text"]) {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-blue);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--txt);
+  font: inherit;
+}
+#ut2004-panel input[type="password"] { flex: 1 1 16rem; }
+.ut2004-mouse { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 12px; margin: 12px 0; }
+#ut2004-panel .ut2004-mouse label { display: grid; gap: 4px; font-size: 13px; color: var(--txt-dim); }
+.ut2004-changes :is(th, td):first-child { min-width: 9rem; }
+.ut2004-grow { flex: 1 1 14rem; min-width: 0; }
+.ut2004-path { overflow-wrap: anywhere; }
+.ut2004-options { margin-top: 12px; gap: 6px 18px; }
+.ut2004-rows { display: grid; gap: 14px; }
+.ut2004-ready { border-color: var(--orange); }
+.ut2004-changes { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 13px; }
+.ut2004-changes th, .ut2004-changes td {
+  padding: 4px 10px 4px 0;
+  border-bottom: 1px solid var(--row-sep);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ut2004-game + .ut2004-game { padding-top: 14px; border-top: 1px solid var(--row-sep); }
+.ut2004-red { color: #ff7a7a; font-weight: 600; }
+.ut2004-blue { color: var(--accent-hi); font-weight: 600; }
+:root[data-theme="light"] .ut2004-red { color: #b42323; }
+.ut2004-roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 6px 18px; margin-top: 10px; }
+.ut2004-side { margin: 0; padding: 0 0 0 10px; border-left: 3px solid var(--line-blue); list-style: none; font-size: 13px; }
+.ut2004-red-team { border-color: #d64545; }
+.ut2004-blue-team { border-color: var(--accent); }
+.ut2004-side li { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.ut2004-side li span:last-child { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+
+/* The Servers page: the main server browser's look. The banner makes room. */
+#view-ut2004[data-page="browser"] .ut2004-banner { display: none; }
+#ut2004-browser {
+  height: calc(100vh - 200px);
+  min-height: 380px;
+  border: 1px solid var(--line-blue);
+  border-radius: 10px;
+  overflow: hidden;
+}
+#ut2004-panel .ut2004-srv {
+  width: 100%;
+  background: transparent;
+  color: var(--txt);
+  font: inherit;
+  text-align: left;
+}
+#ut2004-panel .ut2004-srv:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#ut2004-panel .ut2004-srv.sel { background: var(--panel-2); border-color: var(--accent); }
+#ut2004-panel .ut2004-srv:focus-visible { outline-offset: -2px; }
+.ut2004-srv-main, .ut2004-srv-side { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ut2004-srv-side { flex: none; align-items: flex-end; }
+.ut2004-srv-sub { color: var(--orange); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ut2004-srv-none { padding: 10px 12px; }
+/* Above the details, so nobody has to scroll to join. */
+#ut2004-srv-actions { border-top: 0; border-bottom: 1px solid var(--line); }
+#ut2004-srv-actions .row-status { padding: 0; }
+#ut2004-panel #ut2004-srv-actions button { min-width: 104px; min-height: 36px; font-size: 14px; }
+.ut2004-srv-detail { padding: 8px; overflow-wrap: anywhere; }
+#ut2004-panel .ut2004-srv-detail h3 { margin-top: 0; }
+.ut2004-srv-detail dl { margin: 12px 0; font-size: 14px; }
+.ut2004-srv-detail dt { color: var(--txt-dim); }
+.ut2004-srv-detail dd { margin: 0; }
+#ut2004-panel .ut2004-srv-group { margin: 6px 12px; font-size: 13px; color: var(--txt-dim); }
+#ut2004-panel .srv-hub + .ut2004-srv-group { margin-top: 18px; }
+
+/* The team banner, and one row per PUG mode. */
+.ut2004-team { display: grid; gap: 4px; margin-bottom: 14px; padding: 12px 16px; border-radius: 8px; color: #fff; }
+.ut2004-team strong { font-size: 20px; }
+.ut2004-team-red { background: #a81e1e; }
+.ut2004-team-blue { background: #1d4fc4; }
+.ut2004-modes { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 8px; }
+.ut2004-mode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 5px 4px 12px;
+  font-size: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ut2004-mode strong { flex: 1; min-width: 0; font-weight: 600; }
+.ut2004-mode.mine { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.ut2004-mode-count { color: var(--txt-dim); font-variant-numeric: tabular-nums; }
+#ut2004-panel .ut2004-mode button { min-width: 62px; min-height: 30px; padding: 0 12px; font-size: 13px; }
+
+/* The logo is wide: a little larger, in the space of the other icons. */
+#nav-ut2004 .nav-ico { width: 26px; height: 26px; margin: -3px; }
+
+/* The question box. */
+.ut2004-ask {
+  width: min(480px, calc(100vw - 48px));
+  padding: 0;
+  border: 1px solid var(--line-blue);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--txt);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .55);
+}
+.ut2004-ask::backdrop { background: rgba(0, 0, 0, .6); }
+.ut2004-ask-body { padding: 22px 24px; }
+.ut2004-ask h3 { margin: 0 0 12px; font-size: 19px; }
+.ut2004-ask p { margin: 0 0 12px; font-size: 14px; color: var(--txt-dim); }
+.ut2004-ask-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.ut2004-ask .ut2004-ask-buttons button { margin: 0; min-width: 110px; min-height: 40px; font-size: 15px; }
+.ut2004-ask :focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; }
