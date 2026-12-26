@@ -14,6 +14,18 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// parsing → schema/freshness/launcher invariants.
 #[derive(Debug, Error)]
 pub enum Error {
+    /// Encoded historical evidence exceeds the bounded storage format.
+    #[error("Convergence evidence exceeds the serialized size limit")]
+    ConvergenceEvidenceTooLarge,
+
+    /// Signed manifest has no Convergence offer to retain or restore.
+    #[error("signed manifest contains no Convergence offer")]
+    ConvergenceOfferMissing,
+
+    /// Evidence must retain exact UTF-8 JSON bytes.
+    #[error("Convergence evidence manifest is not UTF-8")]
+    ConvergenceEvidenceEncoding,
+
     /// The signature blob could not be parsed at all (not in minisign
     /// `.minisig` format, base64 invalid, missing trusted-comment
     /// line, etc.).
