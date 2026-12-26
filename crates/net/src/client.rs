@@ -56,20 +56,57 @@ impl Client {
         Self::with_config(ClientConfig::default())
     }
 
+    /// Build a client for requests carrying account credentials. It requires
+    /// HTTPS, refuses redirects, and uses a bounded request timeout.
+    pub fn credential_client() -> Result<Self> {
+        let config = ClientConfig {
+            request_timeout: Duration::from_secs(15),
+            connect_timeout: Duration::from_secs(5),
+            ..ClientConfig::default()
+        };
+        Self::build(config, true)
+    }
+
     /// Build a [`Client`] with caller-supplied configuration.
     ///
     /// # Errors
     ///
     /// Returns [`NetError::Http`] if reqwest fails to construct.
     pub fn with_config(config: ClientConfig) -> Result<Self> {
-        let inner = reqwest::Client::builder()
+        Self::build(config, false)
+    }
+
+    fn build(config: ClientConfig, credentials: bool) -> Result<Self> {
+        let builder = reqwest::Client::builder()
             .user_agent(config.user_agent)
             .timeout(config.request_timeout)
             .connect_timeout(config.connect_timeout)
-            .use_preconfigured_tls(crate::tls::client_config())
-            .https_only(false) // dev/test fixtures use http; production manifest URL must be https
-            .build()
-            .map_err(NetError::Http)?;
+            .use_preconfigured_tls(crate::tls::client_config());
+        let builder = if credentials {
+            builder
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+        } else {
+            builder.https_only(false) // dev/test fixtures use http; production manifest URL must be https
+        };
+        let inner = builder.build().map_err(NetError::Http)?;
         Ok(Self { inner })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+
+    #[tokio::test]
+    async fn credential_client_rejects_plain_http() {
+        let client = Client::credential_client().unwrap();
+        let error = client
+            .inner
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_builder());
     }
 }
