@@ -50,6 +50,20 @@ async fn lock_session() -> tokio::sync::MutexGuard<'static, ()> {
     SESSION_LOCK.lock().await
 }
 
+/// Longest one master-server session request may take. These requests run while
+/// [`SESSION_LOCK`] is held, and the default client allows 30 minutes (it is
+/// sized for downloads), so without this a stalled name lookup or friends
+/// refresh would keep Play and PUG connects waiting behind it.
+const SESSION_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The default client with [`SESSION_REQUEST_TIMEOUT`] as its request timeout.
+fn session_client() -> Result<ncp_net::Client, ncp_net::NetError> {
+    ncp_net::Client::with_config(ncp_net::ClientConfig {
+        request_timeout: SESSION_REQUEST_TIMEOUT,
+        ..ncp_net::ClientConfig::default()
+    })
+}
+
 /// Subset of the OAuth token response we consume. Unknown fields are ignored.
 #[derive(serde::Deserialize)]
 struct TokenResponse {
@@ -136,7 +150,7 @@ fn clear_refresh() {
 
 /// POST a form to the token endpoint with the Launcher client's Basic auth.
 async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> {
-    let client = ncp_net::Client::new()?;
+    let client = session_client()?;
     post_token_with_client(&client, form).await
 }
 
@@ -156,7 +170,7 @@ async fn post_token_with_client(
 
 /// Exchange an access token for a one-shot exchange code.
 async fn mint_exchange(access_token: &str) -> Result<String, String> {
-    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
+    let client = session_client().map_err(|e| e.to_string())?;
     let bearer = format!("Bearer {access_token}");
     let body = ncp_net::fetch_text_with_headers(
         &client,
@@ -365,7 +379,7 @@ pub(crate) async fn refresh_friends_session(
 /// for the password and calls [`ut4_login`] before retrying the launch.
 #[tauri::command]
 pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, String> {
-    let _session = SESSION_LOCK.lock().await;
+    let session = SESSION_LOCK.lock().await;
     let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
 
     let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
@@ -388,9 +402,13 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
     if tok.access_token.is_empty() {
         return Err(RELOGIN.to_string());
     }
+    // Rotate the stored refresh token (best-effort — a stale one just forces a
+    // re-login next time). A keyring error here must never stop a launch.
     if !tok.refresh_token.is_empty() {
-        store_refresh(&tok.refresh_token)?;
+        let _ = store_refresh(&tok.refresh_token);
     }
+    // The refresh token is settled; minting the code does not touch it.
+    drop(session);
 
     let exchange_code = mint_exchange(&tok.access_token).await?;
 
@@ -559,7 +577,7 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
         return Ok(Vec::new());
     }
 
-    let _session = SESSION_LOCK.lock().await;
+    let session = SESSION_LOCK.lock().await;
     let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
     let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
         .await
@@ -581,8 +599,10 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
         return Err(RELOGIN.to_string());
     }
     if !tok.refresh_token.is_empty() {
-        store_refresh(&tok.refresh_token)?;
+        let _ = store_refresh(&tok.refresh_token);
     }
+    // The lookup below needs only the access token, so it must not hold up a launch.
+    drop(session);
 
     let mut url = String::from(ACCOUNT_URL);
     for (i, id) in safe_ids.iter().enumerate() {
