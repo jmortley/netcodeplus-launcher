@@ -11,23 +11,50 @@ const TICKET_LENGTH: usize = 57;
 const TICKET_VERSION: u8 = 1;
 const KEY_LENGTH: usize = 32;
 pub(crate) const BLOB_LENGTH: usize = MAGIC.len() + 1 + TICKET_LENGTH + KEY_LENGTH;
+const CONFIGURATION_URL: &str = "https://45-66-136-15.sslip.io/configuration";
+const ENROLL_URL: &str = "https://45-66-136-15.sslip.io/enroll";
+const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
+const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
+const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-// Deliberately empty until a tested production DLL has been published and its
-// digest has been reviewed. The digest must also come from a verified offer.
-const APPROVED_DLLS: &[Sha256Digest] = &[];
-
-// A source default does not establish the client configured in deployment.
-// This must remain false until that endpoint's configuration is verified and
-// reviewed alongside the supported client/session-limiting behavior.
-const SERVICE_CONFIGURATION_VERIFIED: bool = false;
+// Convergence 1.0.2, built from UT4-Convergence commit 100ed68. The signed
+// launcher manifest must independently name this digest before it is accepted.
+const APPROVED_DLLS: &[Sha256Digest] = &[Sha256Digest::from_bytes([
+    0xda, 0x28, 0x49, 0x04, 0x6b, 0x53, 0xd6, 0xf4, 0x6b, 0x18, 0x09, 0xfc, 0x92, 0x75, 0xff, 0x6b,
+    0xb5, 0xb3, 0x77, 0x1e, 0x24, 0x38, 0x25, 0x29, 0x81, 0x03, 0x2b, 0xbe, 0xd8, 0xad, 0xdc, 0xaa,
+])];
 
 pub(crate) fn supports_session_mode(digest: &Sha256Digest) -> bool {
-    SERVICE_CONFIGURATION_VERIFIED && APPROVED_DLLS.contains(digest)
+    APPROVED_DLLS.contains(digest)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServiceConfiguration {
+    oauth_client_id: String,
+    relay_key_provisioned: bool,
+    ticket_ttl_seconds: u64,
+}
+
+fn service_configuration_approved(response: &str) -> bool {
+    serde_json::from_str::<ServiceConfiguration>(response).is_ok_and(|configuration| {
+        configuration
+            .oauth_client_id
+            .eq_ignore_ascii_case(EXPECTED_OAUTH_CLIENT_ID)
+            && configuration.relay_key_provisioned
+            && configuration.ticket_ttl_seconds >= MIN_TICKET_TTL_SECONDS
+    })
 }
 
 #[cfg(windows)]
-pub(crate) fn service_configuration_verified() -> bool {
-    SERVICE_CONFIGURATION_VERIFIED
+pub(crate) async fn service_configuration_verified() -> Result<bool, String> {
+    let client = ncp_net::Client::credential_client().map_err(|error| error.to_string())?;
+    let request = ncp_net::post_json(&client, CONFIGURATION_URL, &[], "{}".to_string(), 4 * 1024);
+    let response = tokio::time::timeout(CONFIGURATION_TIMEOUT, request)
+        .await
+        .map_err(|_| "voice service configuration request timed out".to_string())?
+        .map_err(|error| format!("voice service configuration request failed: {error}"))?;
+    Ok(service_configuration_approved(&response))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,15 +205,14 @@ fn parse_enrollment(
     encode(&ticket, &key, account, now).map_err(|_| EnrollmentError::InvalidCredentials)
 }
 
-// The endpoint used by the previous launcher implementation. Its deployed
-// configuration must be verified before enabling the opt-in launch path.
+/// Redeem the one-use enrollment code only after the deployment configuration
+/// has been verified by `service_configuration_verified`.
 #[cfg(windows)]
 #[allow(dead_code)]
 pub(crate) async fn enroll(
     exchange_code: &str,
     account: &[u8; 16],
 ) -> Result<[u8; BLOB_LENGTH], EnrollmentError> {
-    const ENROLL_URL: &str = "https://45-66-136-15.sslip.io/enroll";
     if exchange_code.is_empty() || exchange_code.len() > 256 {
         return Err(EnrollmentError::InvalidCode);
     }
@@ -1044,12 +1070,55 @@ mod tests {
     }
 
     #[test]
-    fn no_existing_or_unknown_dll_is_implicitly_approved() {
+    fn only_the_tested_session_dll_is_approved() {
         assert!(!supports_session_mode(&Sha256Digest::from_bytes([0; 32])));
         let old = Sha256Digest::from_hex(
             "8E2154CBC3F08EFDB027423DB4978C2BA4D8830B155E326C53210E2B1F7E0128",
         )
         .unwrap();
         assert!(!supports_session_mode(&old));
+        let approved = Sha256Digest::from_hex(
+            "DA2849046B53D6F46B1809FC9275FF6BB5B3771E2438252981032BBED8ADDCAA",
+        )
+        .unwrap();
+        assert!(supports_session_mode(&approved));
+    }
+
+    #[test]
+    fn deployment_configuration_must_match_all_security_requirements() {
+        let approved = serde_json::json!({
+            "oauth_client_id": EXPECTED_OAUTH_CLIENT_ID,
+            "relay_key_provisioned": true,
+            "ticket_ttl_seconds": MIN_TICKET_TTL_SECONDS,
+        })
+        .to_string();
+        assert!(service_configuration_approved(&approved));
+
+        for rejected in [
+            serde_json::json!({
+                "oauth_client_id": "00000000000000000000000000000000",
+                "relay_key_provisioned": true,
+                "ticket_ttl_seconds": MIN_TICKET_TTL_SECONDS,
+            }),
+            serde_json::json!({
+                "oauth_client_id": EXPECTED_OAUTH_CLIENT_ID,
+                "relay_key_provisioned": false,
+                "ticket_ttl_seconds": MIN_TICKET_TTL_SECONDS,
+            }),
+            serde_json::json!({
+                "oauth_client_id": EXPECTED_OAUTH_CLIENT_ID,
+                "relay_key_provisioned": true,
+                "ticket_ttl_seconds": MIN_TICKET_TTL_SECONDS - 1,
+            }),
+            serde_json::json!({
+                "oauth_client_id": EXPECTED_OAUTH_CLIENT_ID,
+                "relay_key_provisioned": true,
+                "ticket_ttl_seconds": MIN_TICKET_TTL_SECONDS,
+                "unexpected": true,
+            }),
+        ] {
+            assert!(!service_configuration_approved(&rejected.to_string()));
+        }
+        assert!(!service_configuration_approved("not json"));
     }
 }

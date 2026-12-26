@@ -108,33 +108,29 @@ in the game folder. It checks that UT4 is closed and may run a short-lived
 administrator helper for protected folders. Restore uses the saved backup and
 signed installation evidence.
 
-Launcher-managed voice enrollment and renewal are currently unavailable. The
-launcher does not send an exchange code, account ID, or refresh token to the
-Convergence ticket service, and starts no voice or game-lifetime worker. If a
-legacy voice preference is enabled, the launcher warns and uses its normal game
-launch path. It does not erase credentials installed by an earlier launcher or
-another program. The ticket service supports one-time enrollment and defaults
-to six-hour tickets, but that is not a guaranteed game-session lifetime; its
-configured lifetime may differ.
+Launcher-managed voice is opt-in and activates only for an installed DLL whose
+digest is both approved by this launcher and named by the current verified
+signed manifest. Before using the player's login session, the launcher sends an
+empty HTTPS `POST /configuration` request to the Convergence ticket service at
+`45-66-136-15.sslip.io`. It requires the expected Launcher OAuth client ID,
+relay-key provisioning, and a ticket lifetime of at least one hour. A timeout,
+network failure, malformed response, different client, missing relay key, or
+shorter lifetime disables managed voice and the game launches normally.
 
-The code contains a gated opt-in path that cannot activate until a compatible
-DLL is explicitly approved in a signed installation and the deployed ticket
-service configuration is verified. Its extra master-server exchange-code
-request can delay launch and requires further work before activation: a request
-that fails or is cancelled may still invalidate a later game code. If enabled
-in a future release, it sends a
-one-use exchange code over HTTPS to the Convergence ticket service at
-`45-66-136-15.sslip.io`; the service redeems it with the UT4 master server and
-learns the account ID. The service source defaults to the Launcher OAuth client,
-not the Game client, but the deployed configuration can override it and has not
-been verified. The service and relay also receive normal network metadata such
-as your IP address. The service returns a ticket and transport key; the launcher
-stores them together in a per-game file protected by Windows DPAPI for your
-user. Only that file's path, not its contents, is passed to the game. A
-voice-only helper waits for game exit
-and removes the file; if cleanup fails, the encrypted file can remain. Neither
-the helper nor the game receives the launcher's refresh token. Tickets expire,
-including during a game, and are not renewed by the launcher.
+After that check, the launcher refreshes the player's master-server session once,
+mints a one-use enrollment exchange code, and sends that code over HTTPS to the
+Convergence ticket service. The service redeems it with the UT4 master server
+and learns the account ID. Enrollment finishes or times out before the launcher
+mints a separate game exchange code, so the service never receives the game
+code or the launcher's refresh token. Enrollment failure also disables managed
+voice without blocking the game. The service and relay receive normal network
+metadata such as the player's IP address. The service returns a ticket and
+transport key; the launcher stores them together in a per-game file protected
+by Windows DPAPI for the current user. Only that file's path, not its contents,
+is passed to the game. A voice-only helper waits for game exit and removes the
+file; if cleanup fails, the encrypted file can remain. Neither the helper nor
+the game receives the launcher's refresh token. Tickets expire, including
+during a game, and are not renewed by the launcher.
 
 Installing the replacement Convergence DLL is separate from opting in to
 launcher-managed enrollment. A previously configured DLL may read its existing
@@ -154,7 +150,7 @@ DLLs remain installed.
 |---|---|---|
 | **GitHub releases** (`github.com`) | On startup, to check for updates | A plain `GET` of public, signed files (the update manifest + the NetcodePlus plugin download). |
 | **Convergence package host** (URL in signed manifest) | Only when you choose to install the offered add-on | A `GET` of the signed package; the host receives normal connection metadata such as your IP address. |
-| **Convergence ticket service** (`45-66-136-15.sslip.io`) | Not contacted by the current launcher; only the currently disabled opt-in enrollment path would contact it | A one-use UT4 exchange code and normal connection metadata; the service redeems the code with the master server and learns the account ID. |
+| **Convergence ticket service** (`45-66-136-15.sslip.io`) | Only when managed voice is requested for an approved signed Convergence installation | First an empty configuration request; after it passes, a one-use UT4 enrollment exchange code and normal connection metadata. The service redeems the code with the master server and learns the account ID. |
 | **PG's UT99 files** (`launcher.ut.banko.gg`) | Only in builds with the UT99 tab, and only for something you did in it. The signed UT99 manifest and its two signatures are fetched first each time. When you open the tab or click Check for updates: the manifest, PG's list of maps and files (to check yours), and PG's settings list for your build (to check your settings). When you click Install, Update or Clean reinstall: also the file list of the build being made (every file is checked against it before the game is changed), and PG's maps and files that are missing or differ. When you click Verify: the manifest and the file list of your build. When you click Repair: the same, and what it puts back (PG's maps and files, the Visual C++ runtime files next to the game). When you click Install runtime: the manifest. When you open Help: the help text. When you pick a folder or an export file to import settings from, or click Export settings: PG's settings list, unless the tab already has it. When you click a button under Restore PG settings: PG's settings for that file. Play, Aim trainer, Use PG's value, a renderer change, an import, Undo the import, and closing the game contact nothing: they use what the tab already has. Never on a timer, and never if you do not open the tab | Nothing about you — plain `GET`s of public files. Each file is checked against the signed manifest before use. |
 | **UT99 game downloads** (`files.oldunreal.net`, `files2.oldunreal.net`, `files3.oldunreal.net`, `archive.org`, `github.com`) | Only when you click Install, Update, Clean reinstall or Repair in the UT99 tab, and only for a file not already kept in the install's `downloads` folder | Nothing about you — plain `GET`s of the game's CD image and OldUnreal's patch. The CD image must match a digest built into the launcher; the patch must match the signed UT99 manifest. |
 | **Microsoft** (`download.visualstudio.microsoft.com`) | Only when you click Install runtime; during Install, Update or Clean reinstall when the 64-bit game needs the Visual C++ runtime and your PC does not have it; or during a Repair that has to make the game's files again while your PC lacks it, and only after you agree to it in Repair | Nothing about you — a plain `GET` of Microsoft's installer, which must match a digest built into the launcher. |

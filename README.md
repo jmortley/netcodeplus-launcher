@@ -77,6 +77,10 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   one-click restore. Also silently repairs the master-server config that a known
   UT4 bug occasionally wipes, and points you to optional community add-ons
   (UltiCross crosshairs, UT4-OpenAL) without ever installing them silently.
+  A signed manifest can also offer the optional Convergence package; managed
+  voice remains separately opt-in, accepts only an approved session-compatible
+  DLL, verifies the live ticket-service configuration, and falls back to the
+  normal game launch if voice enrollment is unavailable.
 - **News + Discord** — community announcements and one-click invites.
 
 ## Install & run

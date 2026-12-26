@@ -466,7 +466,7 @@ pub(crate) async fn prepare_voice_launch(
     ),
     String,
 > {
-    if !crate::voice_session::service_configuration_verified() {
+    if !crate::voice_session::service_configuration_verified().await? {
         return Err("voice service configuration is not verified".into());
     }
     with_voice_session_lock(async {

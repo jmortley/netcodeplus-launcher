@@ -6192,7 +6192,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       <div class="game-install">
         <div><strong>Convergence: voice and game enhancements${version}</strong> — optional community voice chat and an in-game speaking overlay with player names and team colors.</div>
         <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
-        <div class="warn">Launcher-managed voice enrollment is unavailable. An independently configured Convergence DLL may connect on its own.</div>
+        <div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>
         <div class="game-install-actions"><button id="convergence-install" type="button">Download &amp; install</button></div>
         <div id="convergence-status" class="launch-status"></div>
       </div>`;
@@ -6207,8 +6207,8 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       <div class="src">Community voice chat and an in-game speaking overlay with player names and team colors are installed together.</div>
       <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
         state.convergenceVoice ? " checked" : ""
-      }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (currently unavailable)"}</label>
-      <div class="src">${status.session_mode_supported ? "When enabled, the launcher enrolls a short-lived voice ticket for this game session. See the privacy policy for details." : "Launcher-managed voice is unavailable for this installation or service configuration. The game still launches normally; a previously configured Convergence DLL may connect on its own."}</div>
+      }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (unsupported DLL)"}</label>
+      <div class="src">${status.session_mode_supported ? "When enabled, the launcher verifies the live ticket-service configuration, then enrolls a short-lived voice ticket for this game session. Any verification or enrollment failure launches normally without managed voice." : "This installed DLL is not approved for isolated launcher sessions. The game still launches normally; a previously configured Convergence DLL may connect on its own."}</div>
       <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
       <div id="convergence-status" class="launch-status"></div>
     </div>`;
@@ -6238,7 +6238,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
 
 async function doConvergenceInstall(root: string): Promise<void> {
   const ok = await confirm(
-    "Install Convergence voice and game enhancements? Launcher-managed voice enrollment is currently unavailable. An independently configured Convergence DLL may connect on its own. The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. UT4 must be closed during install.",
+    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. Managed voice remains opt-in and verifies the ticket service before each voice launch. UT4 must be closed during install.",
     { title: "Install Convergence", kind: "warning", okLabel: "Download & install", cancelLabel: "Cancel" },
   );
   if (!ok) return;

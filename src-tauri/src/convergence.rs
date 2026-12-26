@@ -48,24 +48,24 @@ fn status_for_entry(
 }
 
 /// Debug-only preview of the Convergence card when the currently published
-/// launcher manifest has not activated the offer yet. The preview metadata is
-/// kept identical to `tools/convergence-manifest-entry.json`, but debug installs
-/// use `NCP_DEV_CONVERGENCE_PACKAGE` (or the local build output) rather than the
-/// URL. Release builds always require the signed manifest entry.
+/// launcher manifest has not activated the offer yet. These hashes identify
+/// Convergence 1.0.2, built from UT4-Convergence commit 100ed68. Debug installs
+/// use `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
+/// entry before downloading this URL.
 #[cfg(debug_assertions)]
 fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.1".to_string(),
-        url: "https://github.com/CounterRebel/voicebypass/releases/download/convergence-v1.0.1/Convergence.zip".to_string(),
-        sha256: digest("50599EE0EDCA643D87E1E5FEA5672726F58475EACB361ECDA7E6D9AAE1D1DF5C"),
-        size_bytes: 557910,
+        version: "1.0.2".to_string(),
+        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.2/Convergence.zip".to_string(),
+        sha256: digest("533DEE668F9981B64CA00933B177F75DFFDEA84900D37731624C285214A362B2"),
+        size_bytes: 541286,
         version_dll_sha256: digest(
-            "260F2FC7444AA5A278CD18783B7C16873C8073C3EF3EEA909D0A29E8C821ED1B",
+            "A87A50F1383A6A69F3E4FFEC8E533344952FDE3358DFE1EF9E945A719A9D61C5",
         ),
         vivox_dll_sha256: digest(
-            "8E2154CBC3F08EFDB027423DB4978C2BA4D8830B155E326C53210E2B1F7E0128",
+            "DA2849046B53D6F46B1809FC9275FF6BB5B3771E2438252981032BBED8ADDCAA",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
@@ -117,8 +117,9 @@ where
 
 #[cfg(windows)]
 pub(crate) async fn voice_supported(app: &tauri::AppHandle, root: &Path) -> Result<bool, String> {
+    let service_verified = crate::voice_session::service_configuration_verified().await?;
     let result = verified_voice_manifest(
-        crate::voice_session::service_configuration_verified(),
+        service_verified,
         || crate::updates::fetch_verify(app),
         VOICE_MANIFEST_TIMEOUT,
     )
