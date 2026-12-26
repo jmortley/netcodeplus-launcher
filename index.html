@@ -20,10 +20,16 @@
           <span id="version" class="version">…</span>
         </div>
 
-        <button id="topbar-play" class="topbar-play" type="button">
-          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
-          PLAY UT4
-        </button>
+        <div class="topbar-play-wrap">
+          <button id="topbar-play" class="topbar-play" type="button">
+            <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
+            PLAY UT4
+          </button>
+          <button id="topbar-play-more" class="topbar-play topbar-play-more" type="button" aria-label="Choose which game Play starts" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-game-menu" hidden>
+            <svg viewBox="0 0 24 24" class="ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+          <div id="topbar-game-menu" class="topbar-menu" role="menu" hidden></div>
+        </div>
 
         <div class="topbar-fill" data-tauri-drag-region></div>
 
@@ -59,22 +65,42 @@
               <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8" /><path d="M5 10v10h5v-6h4v6h5V10" /></svg>
               HOME
             </button>
-            <button class="nav" data-nav="servers" type="button">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
-              SERVERS
+            <!-- The UT4 group: its row opens UT4's page, and opens and closes the list under it (src/nav-fold.ts). -->
+            <button class="nav nav-fold" id="nav-ut4" data-nav="ut4" type="button" aria-expanded="true" aria-controls="nav-ut4-items">
+              <span class="nav-ico nav-ico-ue4" aria-hidden="true"></span>
+              UT4
+              <svg viewBox="0 0 24 24" class="nav-caret" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6" /></svg>
             </button>
-            <button class="nav" data-nav="community" type="button">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 20a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9.5" r="2.4" /><path d="M16.5 14.6a4.5 4.5 0 0 1 4.5 4.4" /></svg>
-              COMMUNITY
-            </button>
-            <button class="nav" data-nav="stats" type="button">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9" /><path d="M12 20V4" /><path d="M19 20v-7" /></svg>
-              STATS
-            </button>
-            <button class="nav" data-nav="wrapped" id="nav-wrapped" type="button" style="display:none">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8Z" /></svg>
-              WRAPPED
-            </button>
+            <div class="nav-sub" id="nav-ut4-items">
+              <button class="nav" data-nav="servers" type="button">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+                SERVERS
+              </button>
+              <button class="nav" data-nav="community" type="button">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 20a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9.5" r="2.4" /><path d="M16.5 14.6a4.5 4.5 0 0 1 4.5 4.4" /></svg>
+                COMMUNITY
+              </button>
+              <button class="nav" data-nav="stats" type="button">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V9" /><path d="M12 20V4" /><path d="M19 20v-7" /></svg>
+                STATS
+              </button>
+              <button class="nav" data-nav="wrapped" id="nav-wrapped" type="button" style="display:none">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8Z" /></svg>
+                WRAPPED
+              </button>
+              <button class="nav" data-nav="editor" id="nav-editor" type="button" style="display:none">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                EDITOR
+              </button>
+              <button class="nav" data-nav="addons" type="button">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1" /><rect x="13.5" y="3.5" width="7" height="7" rx="1" /><rect x="3.5" y="13.5" width="7" height="7" rx="1" /><rect x="13.5" y="13.5" width="7" height="7" rx="1" /></svg>
+                ADDONS
+              </button>
+              <button class="nav" data-nav="settings" type="button">
+                <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3" /></svg>
+                SETTINGS
+              </button>
+            </div>
             <button class="nav" data-nav="ut99" id="nav-ut99" type="button" style="display:none">
               <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7" /><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" /></svg>
               UT99
@@ -85,17 +111,9 @@
             </button>
           </div>
           <div class="nav-group nav-bottom">
-            <button class="nav" data-nav="editor" id="nav-editor" type="button" style="display:none">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-              EDITOR
-            </button>
-            <button class="nav" data-nav="addons" type="button">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1" /><rect x="13.5" y="3.5" width="7" height="7" rx="1" /><rect x="3.5" y="13.5" width="7" height="7" rx="1" /><rect x="13.5" y="13.5" width="7" height="7" rx="1" /></svg>
-              ADDONS
-            </button>
-            <button class="nav" data-nav="settings" type="button">
-              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3" /></svg>
-              SETTINGS
+            <button class="nav" data-nav="launcher" type="button">
+              <svg viewBox="0 0 24 24" class="nav-ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="9" cy="6" r="2" fill="var(--bg)" /><circle cx="15" cy="12" r="2" fill="var(--bg)" /><circle cx="8" cy="18" r="2" fill="var(--bg)" /></svg>
+              LAUNCHER
             </button>
           </div>
         </nav>
@@ -105,21 +123,48 @@
           <section id="view-home" class="view active">
             <div class="dash-head">
               <h1 id="dash-greeting">UT Community Launcher</h1>
-              <span class="sub" id="dash-sub">Everything at a glance</span>
+              <span class="sub">Your Unreal Tournament games in one place</span>
             </div>
             <div id="launcher-update-panel"></div>
             <div id="launcher-cleanup-panel"></div>
-            <div id="stray-panel"></div>
             <div id="announce-panel"></div>
             <div id="news-panel"></div>
-            <div id="wrapped-teaser"></div>
-            <div id="home-hero" class="status">Detecting…</div>
             <div id="home-readycheck"></div>
             <div id="home-live-pug"></div>
             <div id="home-queue-pug"></div>
+            <!-- One card a game. Each slot holds the card and, under it, the pin
+                 that makes the top bar's Play start that game (src/home-games.ts). -->
+            <h2>Your games</h2>
+            <div class="games-row">
+              <div class="game-slot">
+                <div id="dash-ut4" class="dash-card dash-ut99"></div>
+                <button class="game-pin" data-topbar-pin="ut4" type="button" hidden></button>
+              </div>
+              <div class="game-slot">
+                <div id="dash-ut99" class="dash-card dash-ut99" hidden></div>
+                <button class="game-pin" data-topbar-pin="ut99" type="button" hidden></button>
+              </div>
+              <div class="game-slot">
+                <div id="dash-ut2004" class="dash-card dash-ut99" hidden></div>
+                <button class="game-pin" data-topbar-pin="ut2004" type="button" hidden></button>
+              </div>
+            </div>
+            <h2>Needs attention</h2>
+            <div id="home-attention" class="dash-card home-list"></div>
+            <h2>Live now</h2>
+            <div id="home-live" class="dash-card home-list"></div>
+          </section>
+
+          <!-- UT4's own page: what Home was before the games row. -->
+          <section id="view-ut4" class="view">
+            <div class="dash-head">
+              <h1>Unreal Tournament 4</h1>
+              <span class="sub" id="dash-sub">Everything at a glance</span>
+            </div>
+            <div id="stray-panel"></div>
+            <div id="wrapped-teaser"></div>
+            <div id="home-hero" class="status">Detecting…</div>
             <div id="game-install-panel"></div>
-            <div id="dash-ut99" class="dash-card dash-ut99" hidden></div>
-            <div id="dash-ut2004" class="dash-card dash-ut99" hidden></div>
             <div class="dash-grid">
               <div id="dash-stats" class="dash-card"></div>
               <div id="dash-servers" class="dash-card"></div>
@@ -237,20 +282,6 @@
           </section>
 
           <section id="view-settings" class="view">
-            <div id="topbar-game-setting" hidden>
-              <h2>Top bar Play button</h2>
-              <div class="status">
-                <div class="controls">
-                  <label>Starts
-                    <select id="topbar-game">
-                      <option value="ut4">UT4</option>
-                      <option value="ut99">UT99</option>
-                      <option value="ut2004">UT2004</option>
-                    </select>
-                  </label>
-                </div>
-              </div>
-            </div>
             <h2>Launch options</h2>
             <div id="advanced-launch" class="status">…</div>
             <button id="pick-dir" type="button">Pick install folder</button>
@@ -259,6 +290,21 @@
             <div id="modini-panel" class="status">…</div>
             <h2>Joining a server</h2>
             <div id="joinwait-panel" class="status">…</div>
+          </section>
+
+          <!-- What belongs to the launcher itself, not to one game. -->
+          <section id="view-launcher" class="view">
+            <h2>Appearance</h2>
+            <div class="status">
+              <div class="controls">
+                <label>Theme
+                  <select id="theme-select">
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                  </select>
+                </label>
+              </div>
+            </div>
             <h2>About</h2>
             <div class="status about">
               <h3>UT Community Launcher <span id="about-version" class="version"></span></h3>
@@ -327,6 +373,12 @@
                 <strong>PassionateGaming (PG)</strong>. UT99 patch by
                 <button class="link-btn" type="button" data-extlink="https://github.com/OldUnreal/UnrealTournamentPatches">OldUnreal</button>.
                 Aim trainer by RT.
+              </p>
+              <p class="src ut2004-only" hidden>
+                UT2004 tab by <strong>Fallacy</strong>, with live games and PUGs from
+                <button class="link-btn" type="button" data-extlink="https://discord.gg/fXVNs7YHrN">Unreal Fight Club</button>
+                (TAMPro). UT2004 patch by
+                <button class="link-btn" type="button" data-extlink="https://github.com/OldUnreal/UT2004Patches">OldUnreal</button>.
               </p>
             </div>
           </section>
