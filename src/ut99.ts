@@ -38,7 +38,8 @@ import {
 import { importHtml, initUt99Import, resetUt99Import } from "./ut99-import";
 import { initUt99Mouse, mouseHtml, refreshUt99Mouse, resetUt99Mouse } from "./ut99-sens";
 import { initUt99Scale } from "./ut99-scale";
-import { canPlay, ut99HomeCard, type Ut99HomeCard } from "./ut99-home";
+import { canPlay, ut99HomeCard, type Ut99HomeCard, type Ut99HomeFacts } from "./ut99-home";
+import { ut99Attention } from "./home-games";
 import { initUt99Verify, resetUt99Verify, verifyHtml } from "./ut99-verify";
 import { progressHtml, resetProgress, updateProgress, type Ut99Progress } from "./ut99-progress";
 import {
@@ -271,6 +272,8 @@ let ut99Wired = false;
 interface Ut99Hooks {
   openTab: () => void;
   installedChanged: () => void;
+  // The Home card was drawn again: what Home's own lists say of UT99 may have changed.
+  homeChanged?: () => void;
 }
 
 let ut99Hooks: Ut99Hooks | null = null;
@@ -510,9 +513,9 @@ export async function playUt99(): Promise<void> {
   if (canPlay(homeCard())) void launchUt99();
 }
 
-function homeCard(): Ut99HomeCard | null {
+function homeFacts(): Ut99HomeFacts {
   const s = ut99.status;
-  return ut99HomeCard({
+  return {
     known: !!s,
     failed: ut99.statusError !== null,
     refused: !!s?.refused,
@@ -523,7 +526,16 @@ function homeCard(): Ut99HomeCard | null {
     unsure: ut99.look.unknown,
     blocked: !!s && (s.vc_runtime_missing || s.runtime_files_missing),
     update: !!s?.installed && updateHtml(s).available,
-  });
+  };
+}
+
+function homeCard(): Ut99HomeCard | null {
+  return ut99HomeCard(homeFacts());
+}
+
+// What UT99 needs from the player, for Home's "Needs attention"; null for nothing.
+export function ut99NeedsNow(): string | null {
+  return ut99Attention(homeFacts());
 }
 
 // The Home card, drawn with the tab from the same state.
@@ -536,6 +548,7 @@ function drawUt99Home(): void {
   if (!el) return;
   const card = homeCard();
   el.hidden = card === null;
+  ut99Hooks?.homeChanged?.();
   if (!card) return;
   const buttons = card.buttons.map((b) =>
     `<button type="button" class="btn${b.primary ? "" : " ut99-secondary"}" data-ut99-home="${b.action}"${

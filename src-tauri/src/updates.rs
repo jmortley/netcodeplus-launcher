@@ -954,10 +954,31 @@ pub async fn install_paks(app: AppHandle) -> Result<Vec<PakInstallOutcome>, Stri
 
     // 2. Downloads — verify against the signed sha256 + size, then place the
     //    verified file under its canonical name.
+    //    A pak goes in after the paks it depends on (`install_order`), and not
+    //    at all in this run if one of those failed: its new copy may count on
+    //    files that now live in the other pak, so the old copy stays until
+    //    both can be current. The next run picks it up again.
     let total = plan.to_download.len();
-    for (i, action) in plan.to_download.iter().enumerate() {
+    let mut failed = std::collections::HashSet::<String>::new();
+    for (i, action) in plan.install_order().into_iter().enumerate() {
         let pak = &action.manifest_pak;
         emit_pak_progress(&app, i, total, &pak.pak_filename);
+
+        if let Some(dep) = action.blocked_by(&failed) {
+            let needs = manifest
+                .channels
+                .get(&channel)
+                .and_then(|ch| ch.paks.get(dep))
+                .map_or(dep, |p| p.pak_filename.as_str());
+            failed.insert(action.id.clone());
+            outcomes.push(PakInstallOutcome {
+                id: action.id.clone(),
+                filename: pak.pak_filename.clone(),
+                result: "failed",
+                detail: format!("left as it was: it needs {needs}, which could not be installed"),
+            });
+            continue;
+        }
 
         match download_and_install_pak(&client, pak, &mod_paks_dir).await {
             Ok(()) => {
@@ -990,12 +1011,15 @@ pub async fn install_paks(app: AppHandle) -> Result<Vec<PakInstallOutcome>, Stri
                     detail: format!("v{}", pak.version),
                 });
             }
-            Err(detail) => outcomes.push(PakInstallOutcome {
-                id: action.id.clone(),
-                filename: pak.pak_filename.clone(),
-                result: "failed",
-                detail,
-            }),
+            Err(detail) => {
+                failed.insert(action.id.clone());
+                outcomes.push(PakInstallOutcome {
+                    id: action.id.clone(),
+                    filename: pak.pak_filename.clone(),
+                    result: "failed",
+                    detail,
+                });
+            }
         }
     }
     emit_pak_progress(&app, total, total, "");

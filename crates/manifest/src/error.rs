@@ -160,4 +160,16 @@ pub enum Error {
         /// The tag both channels use.
         tag: String,
     },
+
+    /// A UT2004 manifest entry the launcher would refuse to act on: a file
+    /// outside the game's content folders, or a setting that is a player's
+    /// own (names, passwords, bindings) or names code to load.
+    #[cfg(feature = "ut2004")]
+    #[error("{what}: {reason}")]
+    Refused {
+        /// Which entry of the manifest it is.
+        what: String,
+        /// Why it is refused.
+        reason: &'static str,
+    },
 }

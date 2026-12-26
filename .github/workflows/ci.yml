@@ -244,3 +244,5 @@ jobs:
           npm run tauri build -- --no-bundle
           grep -q -a -F 'launcher.ut.banko.gg' target/release/netcodeplus-launcher.exe \
             || { echo "::error::the Windows build has no UT99 tab"; exit 1; }
+          grep -q -a -F 'tampro.ut2k4.com' target/release/netcodeplus-launcher.exe \
+            || { echo "::error::the Windows build has no UT2004 tab"; exit 1; }

@@ -51,6 +51,11 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   Tournament with OldUnreal's current patch and PG's (PassionateGaming) maps,
   packages and competitive settings, offers updates, and starts it. Your
   settings are backed up before the launcher changes them.
+- **UT2004 too** *(Windows)* — the UT2004 tab shows the community servers' live
+  games with scores and players, and starts the game to watch or join one. It
+  uses the copy you already have (Steam, GOG or disc), applies competitive
+  settings, sets your mouse sensitivity, imports ini files with a preview, and installs OldUnreal's patch
+  with an undo. Queuing for TAMPro PUGs from the launcher is optional.
 - **Server browser** — live hubs and matches grouped the way the in-game/site
   browser shows them, with one-click Join or Spectate.
 - **PUGs (pick-up games)** — join/leave queues across communities (Instagib
@@ -63,6 +68,9 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   click to grab the launcher.
 - **Your stats** — link your ut4stats.com profile to see per-mode rating,
   K/D, per-weapon accuracy, and recent matches (with links back to ut4stats).
+- **Wrapped** — your year in UT4 and the community's, built from ut4stats:
+  matches, frags, favourite maps, duels, rivals and more. The tab appears
+  once ut4stats has a recap for the year.
 - **Performance config + add-ons** — optionally merge a competitive `Engine.ini`
   baseline (FPS cap, gamma, render cvars, OpenAL, async-loading toggle). It
   **backs up your ini first** and never touches your login/online settings;
@@ -102,7 +110,8 @@ The whole point of the project. The trust model:
 - **Source-available.** Read what it does before you run it.
 - **No bundled secrets, no telemetry.** It talks to the UT4 master server,
   ut4stats.com, the PUG bot, GitHub (for signed update checks) and, once you
-  open the UT99 tab, PG's server and the UT99 download hosts. No analytics,
+  open the UT99 tab, PG's server and the UT99 download hosts; the UT2004 tab
+  asks UT2004 servers, 333networks' public server list, GitHub and TAMPro. No analytics,
   nothing tracked; [`PRIVACY.md`](PRIVACY.md) has the full list.
 - **Signed updates (the core design).** A single Ed25519 **public** key is
   compiled into the binary. Update manifests are signed **offline** with the
@@ -111,7 +120,9 @@ The whole point of the project. The trust model:
   signed manifest **before** it's installed; an `expires_at` bound and a
   monotonic sequence number block replay/downgrade. So even if a download host
   is compromised, a swapped file is rejected. The UT99 tab works the same way
-  with its own manifest, signed by PG with PG's own keys.
+  with its own manifest, signed by PG with PG's own keys. The UT2004 tab uses
+  a manifest built into the launcher, or one signed with its publisher's keys
+  ([`docs/UT2004-PUBLISHING.md`](docs/UT2004-PUBLISHING.md)).
 - **Your credentials stay yours.** Your password is never stored. The login
   refresh token lives in the **Windows Credential Manager** only — never in a
   config file, never synced to OneDrive. Each launch mints a short-lived
@@ -154,7 +165,9 @@ feature you're using needs it.
 - **What it talks to, and when.** The UT4 master server (sign-in + server
   browser), ut4stats.com (your stats + News), the PUG bot over HTTPS (only if
   you've set a PUG token), GitHub (update checks), and PG's server plus the UT99
-  download hosts (only when you use the UT99 tab).
+  download hosts (only when you use the UT99 tab). The UT2004 tab asks the
+  community's UT2004 servers while it is open, 333networks' public server list
+  and the busy servers on it while its Servers page is, and TAMPro only with a token.
 - **No tracking.** Nothing is sold, shared, or aggregated; there is no server
   that receives usage data, and there are no third-party trackers.
 

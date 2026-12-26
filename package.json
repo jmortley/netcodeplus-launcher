@@ -1,12 +1,12 @@
 {
   "name": "netcodeplus-launcher",
   "private": true,
-  "version": "1.10.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test:wire": "tsc -p tests && node --test target/wire-tests/tests/wire/import.test.js target/wire-tests/tests/wire/tab.test.js target/wire-tests/tests/wire/mouse.test.js target/wire-tests/tests/wire/check.test.js target/wire-tests/tests/wire/restore.test.js target/wire-tests/tests/wire/repair7.test.js target/wire-tests/tests/wire/home.test.js",
+    "test:wire": "tsc -p tests && node --test target/wire-tests/tests/wire/import.test.js target/wire-tests/tests/wire/tab.test.js target/wire-tests/tests/wire/mouse.test.js target/wire-tests/tests/wire/check.test.js target/wire-tests/tests/wire/restore.test.js target/wire-tests/tests/wire/repair7.test.js target/wire-tests/tests/wire/home.test.js target/wire-tests/tests/wire/ut2004.test.js target/wire-tests/tests/wire/nav-fold.test.js target/wire-tests/tests/wire/home-games.test.js",
     "preview": "vite preview",
     "tauri": "tauri"
   },
