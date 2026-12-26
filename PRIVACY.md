@@ -16,7 +16,8 @@ you can verify every claim here against the code.
   priority / CPU-affinity / window choice, your UT4 username + display name +
   account id, your linked ut4stats player id + name, your PUG launcher token,
   the installed NetcodePlus plugin version per install, and the update
-  bookkeeping (manifest sequence floor, last launcher path/version). It is
+  bookkeeping (manifest sequence floor, last launcher path/version), and the
+  legacy Convergence voice preference. It is
   **local only** — never uploaded, never synced by the launcher.
 - **Windows Credential Manager** — your UT4 **login refresh token** (the one
   secret) is stored here under the service name `netcodeplus-launcher`, kept out
@@ -98,15 +99,62 @@ cached account info), **unlink** your ut4stats profile / clear your PUG token in
 the UI, and/or delete `state.json` (and `ut99-state.json`, `ut2004.json` and
 `ut2004-backups`).
 
+## Optional Convergence add-on
+
+The Add-ons page offers Convergence only when the verified signed launcher
+manifest contains an offer. Installing it is optional: the package downloads
+from the URL in that manifest, and the launcher backs up the replaced game DLLs
+in the game folder. It checks that UT4 is closed and may run a short-lived
+administrator helper for protected folders. Restore uses the saved backup and
+signed installation evidence.
+
+Launcher-managed voice is opt-in and activates only for an installed DLL whose
+digest is both approved by this launcher and named by the current verified
+signed manifest. Before using the player's login session, the launcher sends an
+empty HTTPS `POST /configuration` request to the Convergence ticket service at
+`45-66-136-15.sslip.io`. It requires the expected Launcher OAuth client ID,
+relay-key provisioning, and a ticket lifetime of at least one hour. A timeout,
+network failure, malformed response, different client, missing relay key, or
+shorter lifetime disables managed voice and the game launches normally.
+
+After that check, the launcher refreshes the player's master-server session once,
+mints a one-use enrollment exchange code, and sends that code over HTTPS to the
+Convergence ticket service. The service redeems it with the UT4 master server
+and learns the account ID. Enrollment finishes or times out before the launcher
+mints a separate game exchange code, so the service never receives the game
+code or the launcher's refresh token. Enrollment failure also disables managed
+voice without blocking the game. The service and relay receive normal network
+metadata such as the player's IP address. The service returns a ticket and
+transport key; the launcher stores them together in a per-game file protected
+by Windows DPAPI for the current user. Only that file's path, not its contents,
+is passed to the game. A voice-only helper waits for game exit and removes the
+file; if cleanup fails, the encrypted file can remain. Neither the helper nor
+the game receives the launcher's refresh token. Tickets expire, including
+during a game, and are not renewed by the launcher.
+
+Installing the replacement Convergence DLL is separate from opting in to
+launcher-managed enrollment. A previously configured DLL may read its existing
+per-user configuration and DPAPI-protected ticket and transport-key files under
+`%LOCALAPPDATA%\UT4VoiceRelay`, and may connect to its configured voice relay
+independently when the game runs, including when the launcher preference is
+off. The relay can receive voice audio and in-game identity/room information;
+its address is determined by the DLL's configuration or environment. The
+standalone client source defaults to `45.66.136.15:52020`, but its configured
+relay may differ. Restore the original DLLs to stop using this replacement. The
+launcher cannot guarantee a silent voice fallback while independently configured
+DLLs remain installed.
+
 ## What the launcher connects to, and why
 
 | Destination | When | What is sent |
 |---|---|---|
-| **GitHub releases** (`github.com`) | On startup, to check for updates | Nothing about you — a plain `GET` of public, signed files (the update manifest + the NetcodePlus plugin download). |
+| **GitHub releases** (`github.com`) | On startup, to check for updates | A plain `GET` of public, signed files (the update manifest + the NetcodePlus plugin download). |
+| **Convergence package host** (URL in signed manifest) | Only when you choose to install the offered add-on | A `GET` of the signed package; the host receives normal connection metadata such as your IP address. |
+| **Convergence ticket service** (`45-66-136-15.sslip.io`) | Only when managed voice is requested for an approved signed Convergence installation | First an empty configuration request; after it passes, a one-use UT4 enrollment exchange code and normal connection metadata. The service redeems the code with the master server and learns the account ID. |
 | **PG's UT99 files** (`launcher.ut.banko.gg`) | Only in builds with the UT99 tab, and only for something you did in it. The signed UT99 manifest and its two signatures are fetched first each time. When you open the tab or click Check for updates: the manifest, PG's list of maps and files (to check yours), and PG's settings list for your build (to check your settings). When you click Install, Update or Clean reinstall: also the file list of the build being made (every file is checked against it before the game is changed), and PG's maps and files that are missing or differ. When you click Verify: the manifest and the file list of your build. When you click Repair: the same, and what it puts back (PG's maps and files, the Visual C++ runtime files next to the game). When you click Install runtime: the manifest. When you open Help: the help text. When you pick a folder or an export file to import settings from, or click Export settings: PG's settings list, unless the tab already has it. When you click a button under Restore PG settings: PG's settings for that file. Play, Aim trainer, Use PG's value, a renderer change, an import, Undo the import, and closing the game contact nothing: they use what the tab already has. Never on a timer, and never if you do not open the tab | Nothing about you — plain `GET`s of public files. Each file is checked against the signed manifest before use. |
 | **UT99 game downloads** (`files.oldunreal.net`, `files2.oldunreal.net`, `files3.oldunreal.net`, `archive.org`, `github.com`) | Only when you click Install, Update, Clean reinstall or Repair in the UT99 tab, and only for a file not already kept in the install's `downloads` folder | Nothing about you — plain `GET`s of the game's CD image and OldUnreal's patch. The CD image must match a digest built into the launcher; the patch must match the signed UT99 manifest. |
 | **Microsoft** (`download.visualstudio.microsoft.com`) | Only when you click Install runtime; during Install, Update or Clean reinstall when the 64-bit game needs the Visual C++ runtime and your PC does not have it; or during a Repair that has to make the game's files again while your PC lacks it, and only after you agree to it in Repair | Nothing about you — a plain `GET` of Microsoft's installer, which must match a digest built into the launcher. |
-| **UT4 master server** (`master-ut4.timiimit.com`) | When you sign in, launch, or open the Servers tab | Your username + password **once** at sign-in (over TLS), then only a rotating refresh token; the server browser list is fetched anonymously (no login). |
+| **UT4 master server** (`master-ut4.timiimit.com`) | When you sign in, launch, open the Servers tab, load or refresh Friends, resolve player names, or join a friend's match | Your username + password **once** at sign-in (over TLS); authenticated operations use a rotating refresh token and access token. Friends requests send your account ID and request your friends and their account names; match presence is fetched anonymously. Joining also sends your account ID and the selected match ID to the master server. The server browser list is fetched anonymously. |
 | **ut4stats.com** | When you view your stats (if linked), when you open Wrapped, or on startup for News and to check whether a yearly recap exists | Your public ut4stats player id when fetching your own stats; your UT4 account id (the same public id) when fetching your own yearly recap; nothing identifying for News or the community recap. |
 | **PUG bot** (`ut4stats.com`, launcher API) | Only if you've set a PUG launcher token — to join/leave/spectate and poll queue status (every few seconds while the token is set) | Your PUG launcher token (in a header, over HTTPS); the bot resolves your identity from it. |
 | **UT2004 community servers** | Only in builds with the UT2004 tab: when you open the tab, every 20 seconds while it is open, and when you click Refresh | Nothing about you — the game's own "who is playing" question, sent straight to each server listed in the tab. The server sees your IP address, as with any server browser. |
@@ -115,7 +163,9 @@ the UI, and/or delete `state.json` (and `ut99-state.json`, `ut2004.json` and
 | **TAMPro** (`tampro.ut2k4.com`) | Only if you've linked a TAMPro token in the UT2004 tab — to join or leave a queue, ready up and check your queue (every 10 seconds while queued, else every 45 seconds or slower) | Your TAMPro token (in a header, over HTTPS); the bot knows your Discord account from it. |
 | **Your browser** | When you click a Discord / "Get UT4" / release / source link, or a link in the UT99 help | The launcher just opens the URL in your default browser (HTTPS only); it sends nothing itself. |
 
-That's the complete list. There is no other outbound connection. One caveat for
+That's the launcher's connection list; game DLLs are separate software and may
+connect as described above. Download hosts receive standard network metadata,
+including your IP address. One caveat for
 UT99: its signed manifest names the addresses of its downloads. Today those are
 the hosts above; a later signed manifest can name another HTTPS host.
 
@@ -123,10 +173,12 @@ the hosts above; a later signed manifest can name another HTTPS host.
 
 - No analytics, usage metrics, crash reporting, or telemetry.
 - No advertising or third-party trackers.
-- No background daemon or tray agent, and nothing runs while the launcher is
-  closed. While it is open the only recurring call is PUG queue polling (only
-  while you have a PUG token set) and, while the UT2004 tab is open, asking its
-  servers who is playing.
+- No background daemon or tray agent. The separately installed game add-on can
+  run inside UT4 after the launcher closes. The currently disabled voice launch
+  path would also start a cleanup helper that may outlive the launcher until
+  the game exits; it does not renew tickets. While the launcher is open the only
+  recurring calls are PUG queue polling (only while you have a PUG token set)
+  and, while the UT2004 tab is open, asking its servers who is playing.
 - No selling, sharing, or aggregating of your data — there is no server that
   receives any of it beyond the community services listed above.
 

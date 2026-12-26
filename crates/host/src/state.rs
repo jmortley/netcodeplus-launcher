@@ -122,6 +122,12 @@ pub struct LauncherState {
     #[serde(default)]
     pub launch_dx12: bool,
 
+    /// Launch through the optional Convergence voice addon when its current
+    /// signed package is already installed. This is per-user and opt-in; false
+    /// preserves the launcher's normal game path.
+    #[serde(default)]
+    pub convergence_voice_enabled: bool,
+
     /// ut4stats.com player id the user linked (one-time), for fetching
     /// their stats panel. `None` = not linked.
     #[serde(default)]
@@ -393,6 +399,7 @@ impl Default for LauncherState {
             launch_window_action: default_window_action(),
             launch_windowed: false,
             launch_dx12: false,
+            convergence_voice_enabled: false,
             ut4stats_playerid: None,
             ut4stats_playername: None,
             launcher_token: None,
@@ -419,6 +426,11 @@ impl Default for LauncherState {
 }
 
 impl LauncherState {
+    /// Persist whether Convergence voice is enabled.
+    pub fn set_convergence_voice(&mut self, enabled: bool) {
+        self.convergence_voice_enabled = enabled;
+    }
+
     /// Advance the manifest replay floor to `sequence` when it exceeds the
     /// highest previously accepted, returning `true` if the floor moved.
     /// Call after a manifest verifies, then persist the state, so a later
@@ -521,6 +533,7 @@ mod tests {
         assert_eq!(state.installed_launcher_path, None);
         assert_eq!(state.installed_launcher_version, None);
         assert_eq!(state.pending_old_launcher_path, None);
+        assert!(!state.convergence_voice_enabled);
     }
 
     #[test]

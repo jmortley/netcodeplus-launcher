@@ -8,8 +8,10 @@
 mod anticheat;
 mod auth;
 mod commands;
+mod convergence;
 mod editor_commands;
 mod elevated;
+mod friends;
 mod gaming_mode;
 mod installer;
 mod presence;
@@ -20,6 +22,9 @@ mod updates;
 mod ut2004;
 #[cfg(feature = "ut99")]
 mod ut99;
+#[cfg(windows)]
+mod voice_launch;
+mod voice_session;
 mod webview2;
 
 /// Whether this build carries the UT99 tab, so the front end can decide whether
@@ -30,6 +35,15 @@ fn ut99_enabled() -> bool {
     cfg!(all(feature = "ut99", windows))
 }
 
+#[cfg(not(debug_assertions))]
+pub use convergence::run_elevated_convergence_install;
+#[cfg(not(debug_assertions))]
+pub use convergence::run_elevated_convergence_restore;
+#[cfg(debug_assertions)]
+pub use convergence::run_elevated_dev_install;
+#[cfg(debug_assertions)]
+pub use convergence::run_elevated_dev_restore;
+
 /// Whether this build carries the UT2004 tab: Windows only, like the UT99 one.
 #[tauri::command]
 fn ut2004_enabled() -> bool {
@@ -37,6 +51,8 @@ fn ut2004_enabled() -> bool {
 }
 
 pub use elevated::{run_elevated_install, run_elevated_install_openal, run_elevated_install_ut4ac};
+#[cfg(windows)]
+pub use voice_session::run_cleanup_worker as run_voice_cleanup_worker;
 
 /// If we were relaunched by the verified self-update
 /// ([`crate::updates::download_and_apply_launcher_update`]), the previous
@@ -373,6 +389,10 @@ pub fn run() {
             commands::check_install,
             commands::affinity_presets,
             commands::launch_game,
+            #[cfg(windows)]
+            voice_launch::launch_game_with_voice,
+            #[cfg(windows)]
+            voice_launch::finish_voice_window_action,
             commands::game_requires_admin,
             commands::clear_game_requires_admin,
             commands::repair_client_caches,
@@ -384,6 +404,7 @@ pub fn run() {
             commands::save_launch_prefs,
             commands::set_launch_windowed,
             commands::set_launch_dx12,
+            commands::set_convergence_voice_enabled,
             commands::save_linux_launch,
             commands::save_linux_gpu_accel,
             commands::save_linux_gaming_mode,
@@ -479,9 +500,17 @@ pub fn run() {
             auth::ut4_login,
             auth::ut4_auth_status,
             auth::resolve_player_names,
+            friends::ut4_friends_list,
+            friends::ut4_register_friend_match,
             auth::ut4_logout,
             auth::ut4_prepare_launch,
             auth::ut4_env_auth_supported,
+            convergence::convergence_status,
+            #[cfg(windows)]
+            convergence::voice_launch_supported,
+            convergence::convergence_install,
+            convergence::convergence_restorable,
+            convergence::convergence_restore,
             anticheat::anticheat_status,
             anticheat::anticheat_install,
             anticheat::anticheat_uninstall,
@@ -503,8 +532,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
-            #[cfg(feature = "ut99")]
-            if let tauri::RunEvent::Exit = _event {
+            if matches!(_event, tauri::RunEvent::Exit) {
+                #[cfg(feature = "ut99")]
                 ut99::content::cancel();
             }
         });

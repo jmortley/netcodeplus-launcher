@@ -13,6 +13,10 @@ fn main() {
     // trusting any argument from the lower-integrity caller. See
     // `elevated::run_elevated_install`.
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--voice-cleanup-worker") {
+        std::process::exit(netcodeplus_launcher_lib::run_voice_cleanup_worker(&args));
+    }
     if args.iter().any(|a| a == "--elevated-install") {
         std::process::exit(netcodeplus_launcher_lib::run_elevated_install(&args));
     }
@@ -24,6 +28,29 @@ fn main() {
     // Program Files, so the unelevated write is denied (os error 5).
     if args.iter().any(|a| a == "--elevated-install-ut4ac") {
         std::process::exit(netcodeplus_launcher_lib::run_elevated_install_ut4ac(&args));
+    }
+    #[cfg(debug_assertions)]
+    if args.iter().any(|a| a == "--elevated-convergence-install") {
+        std::process::exit(netcodeplus_launcher_lib::run_elevated_dev_install(&args));
+    }
+    #[cfg(debug_assertions)]
+    if args.iter().any(|a| a == "--elevated-convergence-restore") {
+        std::process::exit(netcodeplus_launcher_lib::run_elevated_dev_restore(&args));
+    }
+    // Production equivalents of the two flags above: same CLI contract, but
+    // re-verifying the real signed manifest/evidence instead of the local
+    // developer preview payload. See `convergence::run_elevated_convergence_*`.
+    #[cfg(not(debug_assertions))]
+    if args.iter().any(|a| a == "--elevated-convergence-install") {
+        std::process::exit(netcodeplus_launcher_lib::run_elevated_convergence_install(
+            &args,
+        ));
+    }
+    #[cfg(not(debug_assertions))]
+    if args.iter().any(|a| a == "--elevated-convergence-restore") {
+        std::process::exit(netcodeplus_launcher_lib::run_elevated_convergence_restore(
+            &args,
+        ));
     }
 
     netcodeplus_launcher_lib::run()

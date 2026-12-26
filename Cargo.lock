@@ -2754,14 +2754,19 @@ dependencies = [
 name = "ncp-host"
 version = "2.0.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs",
+ "fips205",
  "hadris-iso",
  "lnk",
  "md-5",
+ "minisign",
+ "minisign-verify",
  "mslnk",
  "ncp-manifest",
  "ncp-planner",
+ "rand_core 0.6.4",
  "semver",
  "serde",
  "serde_json",
@@ -2876,6 +2881,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "tempfile",
+ "tokio",
  "tracing",
  "windows-sys 0.59.0",
  "x11rb",

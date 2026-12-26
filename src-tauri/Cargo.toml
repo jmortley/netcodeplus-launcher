@@ -38,6 +38,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { workspace = true, features = ["sync", "time"] }
 
 # Discord Rich Presence (opt-in, presence-only). Pure-Rust IPC client to the
 # local Discord app — no native Game SDK. See src/presence.rs.
@@ -85,6 +86,7 @@ minisign-verify = { workspace = true }
 # running launcher version (min-launcher gate) at the command boundary.
 chrono = { workspace = true }
 semver = { workspace = true }
+dirs = { workspace = true }
 
 # Test-only: sign throwaway UT99 manifests and give them a scratch state file
 # (src/ut99.rs tests). Versions come from the workspace table.
@@ -107,7 +109,14 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -122,5 +131,4 @@ windows-sys = { version = "0.59", features = [
 # `randr` for per-monitor geometry (the "is the game window fullscreen on ITS
 # monitor" test — the whole-desktop root size is wrong on multi-head).
 x11rb = { version = "0.13", features = ["randr"] }
-dirs = { workspace = true }
 
