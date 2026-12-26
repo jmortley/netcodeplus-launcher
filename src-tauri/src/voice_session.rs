@@ -17,11 +17,11 @@ const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
 const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
 const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-// Convergence 1.0.2, built from UT4-Convergence commit 100ed68. The signed
+// Convergence 1.0.3, built from UT4-Convergence commit e3b6cb0. The signed
 // launcher manifest must independently name this digest before it is accepted.
 const APPROVED_DLLS: &[Sha256Digest] = &[Sha256Digest::from_bytes([
-    0xda, 0x28, 0x49, 0x04, 0x6b, 0x53, 0xd6, 0xf4, 0x6b, 0x18, 0x09, 0xfc, 0x92, 0x75, 0xff, 0x6b,
-    0xb5, 0xb3, 0x77, 0x1e, 0x24, 0x38, 0x25, 0x29, 0x81, 0x03, 0x2b, 0xbe, 0xd8, 0xad, 0xdc, 0xaa,
+    0x75, 0x60, 0xeb, 0x29, 0x8d, 0x16, 0xc9, 0x7d, 0xdc, 0x0b, 0xbd, 0x5e, 0xa5, 0xac, 0x9a, 0x68,
+    0x93, 0xba, 0x1d, 0xbf, 0x2b, 0xfe, 0x9e, 0xad, 0x5b, 0x82, 0x05, 0x2c, 0x7c, 0x4a, 0xdb, 0x03,
 ])];
 
 pub(crate) fn supports_session_mode(digest: &Sha256Digest) -> bool {
@@ -1078,7 +1078,7 @@ mod tests {
         .unwrap();
         assert!(!supports_session_mode(&old));
         let approved = Sha256Digest::from_hex(
-            "DA2849046B53D6F46B1809FC9275FF6BB5B3771E2438252981032BBED8ADDCAA",
+            "7560EB298D16C97DDC0BBD5EA5AC9A6893BA1DBF2BFE9EAD5B82052C7C4ADB03",
         )
         .unwrap();
         assert!(supports_session_mode(&approved));

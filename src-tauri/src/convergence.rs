@@ -49,7 +49,7 @@ fn status_for_entry(
 
 /// Debug-only preview of the Convergence card when the currently published
 /// launcher manifest has not activated the offer yet. These hashes identify
-/// Convergence 1.0.2, built from UT4-Convergence commit 100ed68. Debug installs
+/// Convergence 1.0.3, built from UT4-Convergence commit e3b6cb0. Debug installs
 /// use `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
 /// entry before downloading this URL.
 #[cfg(debug_assertions)]
@@ -57,15 +57,15 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.2".to_string(),
-        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.2/Convergence.zip".to_string(),
-        sha256: digest("533DEE668F9981B64CA00933B177F75DFFDEA84900D37731624C285214A362B2"),
-        size_bytes: 541286,
+        version: "1.0.3".to_string(),
+        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.3/Convergence.zip".to_string(),
+        sha256: digest("37DF1CC86326FE0FC1C738062982782CD3B16E3D5D513BDF1F477DEAC921C236"),
+        size_bytes: 525161,
         version_dll_sha256: digest(
-            "A87A50F1383A6A69F3E4FFEC8E533344952FDE3358DFE1EF9E945A719A9D61C5",
+            "10B61159F107A2349D0ED6EAE3E288FA01B2FD26B8283FD3CF3D85A37F5E396C",
         ),
         vivox_dll_sha256: digest(
-            "DA2849046B53D6F46B1809FC9275FF6BB5B3771E2438252981032BBED8ADDCAA",
+            "7560EB298D16C97DDC0BBD5EA5AC9A6893BA1DBF2BFE9EAD5B82052C7C4ADB03",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
