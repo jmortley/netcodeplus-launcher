@@ -8,8 +8,19 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { initUt99, playUt99, renderUt99, ut99Installed } from "./ut99";
+import { initUt99, playUt99, renderUt99, ut99Installed, ut99NeedsNow } from "./ut99";
 import { topbarGame, type TopbarGame } from "./ut99-home";
+import {
+  foldAfterToggle,
+  foldAfterView,
+  foldSavedOpen,
+  foldRowClick,
+  foldSavedValue,
+  UT4_FOLD_KEY,
+  UT4_HOME,
+  type FoldDrawn,
+} from "./nav-fold";
+import { GAME_NAMES, gamePin, homeAttention, topbarChoices, ut4HomeCard } from "./home-games";
 import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004";
 import { UFC_DISCORD } from "./ut2004-view";
 
@@ -386,6 +397,9 @@ const joinwaitPanel = document.getElementById("joinwait-panel")!;
 const modiniPanel = document.getElementById("modini-panel")!;
 const newsPanel = document.getElementById("news-panel")!;
 const announcePanel = document.getElementById("announce-panel")!;
+// The UT4 installs have been looked for: until then Home's UT4 card says so
+// instead of "not set up".
+let installsKnown = false;
 const serversPanel = document.getElementById("servers-panel")!;
 
 // A registered UT4 editor install (mirrors ncp_host::editor::EditorInstall).
@@ -1288,6 +1302,203 @@ function renderHome() {
   void renderDashStatus();
   renderDashCommunity();
   renderDashAccount();
+  renderHomeGames();
+  renderHomeAttention();
+  renderHomeLive();
+}
+
+// ---- Home, games first ------------------------------------------------------
+// Home shows one card a game, what is waiting on the player, and what is live.
+// UT4's own dashboard (the hero and the cards above) is the UT4 page. The rules
+// are in home-games.ts; this draws them from what the launcher already holds.
+
+function paksBehindNow(): { behind: number; missing: boolean; mb: number } {
+  const pk = statusCache.paks;
+  if (!pk || !pk.paks_offered || pk.up_to_date) return { behind: 0, missing: false, mb: 0 };
+  return {
+    behind: pk.to_download.length,
+    missing: pk.installed_count === 0,
+    mb: Math.round(pk.total_download_bytes / (1024 * 1024)),
+  };
+}
+
+const GAME_PIN_ICON = `<svg viewBox="0 0 24 24" class="ico" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></svg>`;
+
+// UT4's card in the games row, drawn like the UT99 card beside it.
+function renderHomeGames(): void {
+  const el = document.getElementById("dash-ut4");
+  if (el) {
+    const di = state.installs[state.selInstall];
+    const inst = di ? statusCache.plugin?.installs.find((i) => i.root === di.install.root) : undefined;
+    const card = ut4HomeCard({
+      known: installsKnown,
+      installs: state.installs.length,
+      pluginOutdated: selectedPluginOutdated(),
+      build: inst?.installed_version ?? null,
+      offered: statusCache.plugin?.available_version ?? null,
+      paksBehind: paksBehindNow().behind,
+    });
+    const head = `<h3><span class="grow">Unreal Tournament <span>4</span></span><button class="card-link" data-nav-to="ut4" type="button">Open →</button></h3>`;
+    const buttons = (card?.buttons ?? [])
+      .map(
+        (b) =>
+          `<button type="button" class="btn${b.primary ? "" : " ut99-secondary"}" data-ut4-home="${b.action}"${
+            b.disabled ? " disabled" : ""
+          }>${escape(b.label)}</button>`,
+      )
+      .join("");
+    el.innerHTML = card
+      ? `${head}
+    <div class="dash-ut99-row">
+      <div class="dash-ut99-text"><strong>${escape(card.title)}</strong><span>${escape(card.line)}</span></div>
+      ${buttons}
+    </div>`
+      : `${head}<p class="src">Looking for your install…</p>`;
+  }
+  renderGamePins();
+}
+document.getElementById("dash-ut4")?.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-ut4-home]");
+  if (!btn || btn.disabled) return;
+  if (btn.dataset.ut4Home === "play") playUt4();
+  else switchView("ut4");
+});
+
+// The pin under each game's card, and the arrow beside the top bar's Play:
+// both choose the game that Play starts, and both show only when there is
+// more than one game to choose from.
+function renderGamePins(): void {
+  const choices = topbarChoices(ut99Installed(), ut2004Installed());
+  const chosen = chosenTopbarGame();
+  document.querySelectorAll<HTMLButtonElement>("[data-topbar-pin]").forEach((b) => {
+    const pin = gamePin(b.dataset.topbarPin as TopbarGame, chosen, choices);
+    b.hidden = pin === null;
+    if (!pin) return;
+    b.classList.toggle("on", pin.on);
+    b.setAttribute("aria-pressed", String(pin.on));
+    b.innerHTML = `${GAME_PIN_ICON}<span>${escape(pin.label)}</span>`;
+  });
+  const more = document.getElementById("topbar-play-more");
+  if (more) more.hidden = choices.length < 2;
+  if (choices.length < 2) closeTopbarMenu();
+}
+
+function setTopbarGame(game: TopbarGame): void {
+  localStorage.setItem(TOPBAR_GAME_KEY, game);
+  renderTopbarPlay();
+  renderGamePins();
+}
+document.querySelectorAll<HTMLButtonElement>("[data-topbar-pin]").forEach((b) => {
+  b.addEventListener("click", () => setTopbarGame(b.dataset.topbarPin as TopbarGame));
+});
+
+function closeTopbarMenu(): void {
+  const menu = document.getElementById("topbar-game-menu");
+  if (menu) menu.hidden = true;
+  document.getElementById("topbar-play-more")?.setAttribute("aria-expanded", "false");
+}
+function openTopbarMenu(): void {
+  const menu = document.getElementById("topbar-game-menu");
+  if (!menu) return;
+  const chosen = chosenTopbarGame();
+  menu.innerHTML = topbarChoices(ut99Installed(), ut2004Installed())
+    .map(
+      (g) =>
+        `<button type="button" role="menuitemradio" aria-checked="${g === chosen}" data-topbar-game="${g}">` +
+        `<span class="tick" aria-hidden="true">${g === chosen ? "✓" : ""}</span>Play ${GAME_NAMES[g]}</button>`,
+    )
+    .join("");
+  menu.hidden = false;
+  document.getElementById("topbar-play-more")?.setAttribute("aria-expanded", "true");
+}
+document.getElementById("topbar-play-more")?.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  if (document.getElementById("topbar-game-menu")?.hidden === false) closeTopbarMenu();
+  else openTopbarMenu();
+});
+document.getElementById("topbar-game-menu")?.addEventListener("click", (ev) => {
+  const item = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-topbar-game]");
+  if (item) setTopbarGame(item.dataset.topbarGame as TopbarGame);
+  closeTopbarMenu();
+});
+document.addEventListener("click", (ev) => {
+  if (!(ev.target as HTMLElement | null)?.closest(".topbar-play-wrap")) closeTopbarMenu();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeTopbarMenu();
+});
+
+// "Needs attention": what waits on the player, across the games.
+function renderHomeAttention(): void {
+  const el = document.getElementById("home-attention");
+  if (!el) return;
+  if (statusCache.plugin === null && statusCache.launcher === null && ut99NeedsNow() === null) {
+    el.innerHTML = `<p class="src">Checking for updates…</p>`;
+    return;
+  }
+  const pk = paksBehindNow();
+  const ac = statusCache.anticheat?.state;
+  const rows = homeAttention({
+    ut4Installs: state.installs.length,
+    pluginOutdated: selectedPluginOutdated(),
+    offered: statusCache.plugin?.available_version ?? null,
+    paksBehind: pk.behind,
+    paksMissing: pk.missing,
+    paksMb: pk.mb,
+    anticheat: ac === "update_available" ? "update" : ac === "review_required" ? "review" : null,
+    ut99: ut99NeedsNow(),
+  });
+  el.innerHTML = rows.length
+    ? rows
+        .map(
+          (r) =>
+            `<div class="hrow"><span class="game-tag">${escape(r.game)}</span><span class="grow">${escape(r.text)}</span>` +
+            `<button type="button" class="btn btn-sm" data-attn-nav="${escape(r.nav)}"${
+              r.run ? ` data-attn-run="${r.run}"` : ""
+            }>${escape(r.label)}</button></div>`,
+        )
+        .join("")
+    : `<p class="src">Nothing needs you right now.</p>`;
+}
+document.getElementById("home-attention")?.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-attn-nav]");
+  if (!btn) return;
+  switchView(btn.dataset.attnNav ?? "home");
+  // The update itself runs on UT4's page, where its progress and errors show.
+  if (btn.dataset.attnRun === "plugin") void doInstallPlugin();
+  if (btn.dataset.attnRun === "paks") void doInstallPaks(document.getElementById("pak-status"));
+});
+
+// "Live now" on Home: the busiest UT4 matches from the shared server cache
+// (renderDashServers fetches it), and the way to the rest.
+function renderHomeLive(): void {
+  const el = document.getElementById("home-live");
+  if (!el) return;
+  const populated = serverCache
+    .filter(srvHasAddr)
+    .filter((s) => !isLobby(s) && srvPlayers(s) > 0)
+    .sort((a, b) => srvPlayers(b) - srvPlayers(a));
+  const rows = populated
+    .slice(0, 4)
+    .map((s) => {
+      const mode = prettyMode(String(s.attributes?.GAMEMODE_s ?? ""));
+      const map = String(s.attributes?.MAPNAME_s ?? "");
+      const max = Number(s.attributes?.UT_MAXPLAYERS_i ?? s.maxPublicPlayers ?? 0);
+      return (
+        `<div class="hrow"><span class="game-tag">${GAME_NAMES.ut4}</span><span class="grow">${escape(mode)}${
+          map ? `<span class="map"> · ${escape(map)}</span>` : ""
+        }</span><span class="pop">${srvPlayers(s)}/${max}</span></div>`
+      );
+    })
+    .join("");
+  const ut2004Shown = document.getElementById("nav-ut2004")?.style.display === "";
+  el.innerHTML =
+    (rows || `<p class="src">No live UT4 matches right now.</p>`) +
+    `<div class="hrow hrow-links"><button class="card-link" data-nav-to="servers" type="button">All UT4 servers →</button>${
+      ut2004Shown
+        ? `<button class="card-link" data-nav-to="ut2004" type="button">UT2004 live games →</button>`
+        : ""
+    }</div>`;
 }
 
 // The hero: game art + NetcodePlus badge + the big PLAY, or onboarding when no
@@ -1306,7 +1517,7 @@ function selectedPluginOutdated(): boolean {
 // Keep the always-visible top-bar quick-launch in sync with the hero: a plain
 // PLAY when current, an amber UPDATE when the selected install is outdated — so it
 // can't be a second way to launch into a version-gate kick. Set to another
-// game in Settings, it always reads PLAY and that game.
+// game (the arrow beside it, or a pin on Home), it always reads PLAY and that game.
 function renderTopbarPlay(): void {
   const btn = document.getElementById("topbar-play");
   if (!btn) return;
@@ -1329,6 +1540,8 @@ const AIM_TRAINER_MIN_BUILD = 329;
 
 function renderHomeHero() {
   renderTopbarPlay();
+  renderHomeGames();
+  renderHomeAttention();
   if (state.installs.length === 0) {
     homeHero.className = "";
     homeHero.innerHTML = `
@@ -1816,12 +2029,15 @@ async function renderDashServers(): Promise<void> {
       populated.length === 1 ? "" : "es"
     } ·</span><span class="big-num">${players}</span><span class="muted">player${players === 1 ? "" : "s"}</span></div>
     ${top || `<p class="src">No live matches right now.</p>`}`;
+  renderHomeLive();
 }
 
 // "NetcodePlus & updates" card — plugin / launcher / .NET / UltiCross rollup.
 // Reads the cached manifest statuses (no network on re-render); UltiCross is a
 // cheap local check done live. Offers the one-click plugin update inline.
 async function renderDashStatus(): Promise<void> {
+  renderHomeGames();
+  renderHomeAttention();
   const el = document.getElementById("dash-status");
   if (!el) return;
   if (statusCache.plugin === null && statusCache.launcher === null) {
@@ -3161,6 +3377,7 @@ async function loadAll() {
       invoke<OnboardingView>("onboarding_status").catch(() => null),
     ]);
     state.installs = installs;
+    installsKnown = true;
     state.presets = presets;
     state.selInstall = 0;
     state.ut4 = ut4;
@@ -7673,10 +7890,25 @@ document
 
 // ---- tabs ------------------------------------------------------------------
 
+// The UT4 group in the sidebar. What is on screen is read from the page itself
+// (no variable here), because switchView can run before this line does.
+function drawUt4Fold(drawn: FoldDrawn): void {
+  const row = document.getElementById("nav-ut4");
+  const items = document.getElementById("nav-ut4-items");
+  if (!row || !items) return;
+  items.hidden = !drawn.open;
+  row.setAttribute("aria-expanded", String(drawn.open));
+  row.classList.toggle("lit", drawn.lit);
+}
+function ut4FoldIsOpen(): boolean {
+  return !document.getElementById("nav-ut4-items")?.hidden;
+}
+
 function switchView(name: string): void {
   document
-    .querySelectorAll<HTMLElement>(".nav")
+    .querySelectorAll<HTMLElement>(".nav[data-nav]")
     .forEach((b) => b.classList.toggle("active", b.dataset.nav === name));
+  drawUt4Fold(foldAfterView(ut4FoldIsOpen(), name));
   document
     .querySelectorAll<HTMLElement>(".view")
     .forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
@@ -7693,8 +7925,18 @@ function switchView(name: string): void {
   // Load the year-in-review recap whenever its tab is opened.
   if (name === "wrapped") void loadWrapped();
 }
-document.querySelectorAll<HTMLButtonElement>(".nav").forEach((btn) => {
+document.querySelectorAll<HTMLButtonElement>(".nav[data-nav]:not(.nav-fold)").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.nav ?? "home"));
+});
+// The UT4 row opens UT4's page. Clicked while that page is already showing, it
+// opens or closes its list instead; that choice is kept for the next run.
+drawUt4Fold({ open: foldSavedOpen(localStorage.getItem(UT4_FOLD_KEY)), lit: false });
+document.getElementById("nav-ut4")?.addEventListener("click", () => {
+  const view = document.querySelector<HTMLElement>(".nav.active")?.dataset.nav ?? "";
+  if (foldRowClick(view) === "open-page") return switchView(UT4_HOME);
+  const open = !ut4FoldIsOpen();
+  localStorage.setItem(UT4_FOLD_KEY, foldSavedValue(open));
+  drawUt4Fold(foldAfterToggle(open, view));
 });
 
 // Reflect UT4 auth state in the top-bar Sign In button.
@@ -7712,36 +7954,27 @@ function renderTopbarAuth(): void {
   }
 }
 
-// Which game the top-bar Play button starts (Settings). Kept in localStorage
-// like the theme; offered only while UT99 or UT2004 is installed.
+// Which game the top-bar Play button starts: chosen from the arrow beside it or
+// the pin under a game's card on Home. Kept in localStorage like the theme;
+// offered only while UT99 or UT2004 is installed.
 const TOPBAR_GAME_KEY = "ncp-topbar-game";
 
 function chosenTopbarGame(): TopbarGame {
   return topbarGame(ut99Installed(), localStorage.getItem(TOPBAR_GAME_KEY), ut2004Installed());
 }
 
+// A game was installed or removed: the Play button, the pins and the menu follow.
 function renderTopbarGameSetting(): void {
-  const panel = document.getElementById("topbar-game-setting");
-  if (panel) panel.hidden = !ut99Installed() && !ut2004Installed();
-  const sel = document.getElementById("topbar-game") as HTMLSelectElement | null;
-  if (sel) {
-    const there: Record<string, boolean> = { ut4: true, ut99: ut99Installed(), ut2004: ut2004Installed() };
-    for (const option of sel.options) option.hidden = option.disabled = !there[option.value];
-    sel.value = chosenTopbarGame();
-  }
   renderTopbarPlay();
+  renderGamePins();
+  renderHomeLive();
 }
-document.getElementById("topbar-game")?.addEventListener("change", (ev) => {
-  localStorage.setItem(TOPBAR_GAME_KEY, (ev.target as HTMLSelectElement).value);
-  renderTopbarPlay();
-});
 
-// Top-bar PLAY: jump to Home (where launch status + admin warnings render) and
-// launch with the current settings. With no install yet, Home shows onboarding.
-document.getElementById("topbar-play")?.addEventListener("click", () => {
-  if (chosenTopbarGame() === "ut99") return void playUt99();
-  if (chosenTopbarGame() === "ut2004") return void playUt2004();
-  switchView("home");
+// Play UT4, from the top bar or its card on Home: open UT4's page (where
+// launch status + admin warnings render) and launch with the current settings.
+// With no install yet, that page shows onboarding.
+function playUt4(): void {
+  switchView("ut4");
   // Outdated → run the update (same as the hero's UPDATE), never launch into a
   // version-gate kick. Checked at click time so it's right even mid-render.
   if (selectedPluginOutdated()) {
@@ -7749,10 +7982,15 @@ document.getElementById("topbar-play")?.addEventListener("click", () => {
     return;
   }
   if (state.installs.length > 0) void launch();
+}
+document.getElementById("topbar-play")?.addEventListener("click", () => {
+  if (chosenTopbarGame() === "ut99") return void playUt99();
+  if (chosenTopbarGame() === "ut2004") return void playUt2004();
+  playUt4();
 });
-// Top-bar Sign In: open Home and focus the account form (where sign-in lives).
+// Top-bar Sign In: open UT4's page and focus the account form (where sign-in lives).
 document.getElementById("topbar-signin")?.addEventListener("click", () => {
-  switchView("home");
+  switchView("ut4");
   const userEl = document.getElementById("ut4-user") as HTMLInputElement | null;
   userEl?.scrollIntoView({ block: "center" });
   userEl?.focus();
@@ -7786,11 +8024,19 @@ void syncMaxIcon();
 
 // Light/dark theme toggle (persisted in localStorage for this prototype).
 function applyTheme(theme: string): void {
-  document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  const value = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", value);
+  const sel = document.getElementById("theme-select") as HTMLSelectElement | null;
+  if (sel) sel.value = value;
 }
 applyTheme(localStorage.getItem("ncp-theme") ?? "dark");
 document.getElementById("theme-toggle")?.addEventListener("click", () => {
   const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  applyTheme(next);
+  localStorage.setItem("ncp-theme", next);
+});
+document.getElementById("theme-select")?.addEventListener("change", (ev) => {
+  const next = (ev.target as HTMLSelectElement).value;
   applyTheme(next);
   localStorage.setItem("ncp-theme", next);
 });
@@ -8221,7 +8467,11 @@ function wireOnboardingReset(): void {
 
 void showVersion();
 void loadAll();
-void initUt99({ openTab: () => switchView("ut99"), installedChanged: renderTopbarGameSetting });
+void initUt99({
+  openTab: () => switchView("ut99"),
+  installedChanged: renderTopbarGameSetting,
+  homeChanged: renderHomeAttention,
+});
 void initUt2004({
   openTab: () => switchView("ut2004"),
   installedChanged: renderTopbarGameSetting,

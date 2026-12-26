@@ -45,6 +45,58 @@ impl UpdatePlan {
             .map(|a| a.manifest_pak.size_bytes)
             .sum()
     }
+
+    /// `to_download` in the order the paks should be put in: a pak comes
+    /// after every pak it `depends_on` that is also being downloaded, and
+    /// otherwise by `id`.
+    ///
+    /// The order matters when paks share files. A pak that left its own
+    /// copies out, counting on another pak to carry them, must not replace
+    /// the old self-contained copy before that other pak is in place: an
+    /// install interrupted between the two would be missing those files.
+    ///
+    /// A dependency that is not being downloaded (already current, or not
+    /// in the plan at all) constrains nothing. Paks caught in a dependency
+    /// cycle, which only a manifest mistake can produce, come last in `id`
+    /// order rather than being dropped.
+    #[must_use]
+    pub fn install_order(&self) -> Vec<&DownloadAction> {
+        let mut ordered: Vec<&DownloadAction> = Vec::with_capacity(self.to_download.len());
+        let mut waiting: Vec<&DownloadAction> = self.to_download.iter().collect();
+        waiting.sort_by(|a, b| a.id.cmp(&b.id));
+        while !waiting.is_empty() {
+            // The first pak, by id, none of whose dependencies is still waiting.
+            let ready = waiting.iter().position(|action| {
+                !action
+                    .manifest_pak
+                    .depends_on
+                    .keys()
+                    .any(|dep| dep != &action.id && waiting.iter().any(|w| &w.id == dep))
+            });
+            match ready {
+                Some(at) => ordered.push(waiting.remove(at)),
+                None => {
+                    ordered.append(&mut waiting);
+                }
+            }
+        }
+        ordered
+    }
+}
+
+impl DownloadAction {
+    /// The first (by id) of this pak's dependencies that is in `failed`, if
+    /// any: the installer skips a pak whose dependency did not go in during
+    /// the same run, for the reason given on [`UpdatePlan::install_order`].
+    #[must_use]
+    pub fn blocked_by<'a>(&'a self, failed: &HashSet<String>) -> Option<&'a str> {
+        self.manifest_pak
+            .depends_on
+            .keys()
+            .filter(|dep| failed.contains(*dep))
+            .min()
+            .map(String::as_str)
+    }
 }
 
 /// One pak that must be downloaded.
