@@ -23,6 +23,8 @@
 mod error;
 mod schema;
 pub mod slh_dsa;
+#[cfg(feature = "ut2004")]
+pub mod ut2004;
 #[cfg(feature = "ut99")]
 pub mod ut99;
 

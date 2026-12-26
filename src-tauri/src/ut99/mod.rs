@@ -93,12 +93,12 @@ const MANIFEST_SLH_DSA_URL: &str = "https://launcher.ut.banko.gg/ut99/manifest.j
 /// long. It leaves room for the 15 s connect limit, and the three manifest
 /// requests together stay within a minute. On expiry the request fails like
 /// any other network error.
-pub(super) const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const METADATA_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A client for small metadata requests: each request, body included, ends
 /// after `timeout` (the client's total request timeout also covers reading
 /// the body, not only the headers).
-pub(super) fn metadata_client(timeout: Duration) -> Result<ncp_net::Client, ncp_net::NetError> {
+pub(crate) fn metadata_client(timeout: Duration) -> Result<ncp_net::Client, ncp_net::NetError> {
     net_client(ncp_net::ClientConfig {
         request_timeout: timeout,
         ..ncp_net::ClientConfig::default()
@@ -141,7 +141,7 @@ pub(crate) const TIMED_OUT: &str =
 
 /// The tab's text for a failed metadata request: [`TIMED_OUT`] when it ran
 /// out of time, the client's own words otherwise.
-pub(super) fn metadata_error(e: ncp_net::NetError) -> String {
+pub(crate) fn metadata_error(e: ncp_net::NetError) -> String {
     match &e {
         ncp_net::NetError::Http(http) if http.is_timeout() => TIMED_OUT.into(),
         _ => e.to_string(),

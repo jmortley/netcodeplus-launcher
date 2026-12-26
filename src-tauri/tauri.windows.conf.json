@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "build": {
-    "features": ["ut99"]
+    "features": ["ut99", "ut2004"]
   }
 }

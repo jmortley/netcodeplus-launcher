@@ -39,15 +39,15 @@ This is an **adaptation, not a rewrite**.
 
 | Module | Linux status / work |
 |---|---|
-| `launch` | ✅ **done** — runs through Wine (`crate::linux`); Lutris-env fidelity is a follow-up |
-| `linux` (new) | ✅ pure Wine path/argv helpers, unit-tested |
-| `shortcut` / detect | `.lnk`/registry → finds nothing. Need Lutris/Wine-prefix detection. MVP: the existing **manual folder-pick** |
-| `install` / `plugin_install` | path-join logic works; just target the in-prefix path + ensure copy semantics |
+| `launch` | ✅ **done** — runs through Wine/Proton (`crate::linux`), with the game's Lutris runner and environment |
+| `linux` (new) | ✅ pure Wine path/argv helpers and Lutris config parsing, unit-tested |
+| `shortcut` / detect | ✅ `.lnk`/registry find nothing on Linux; Lutris/Wine-prefix detection does, with the **manual folder-pick** as fallback |
+| `install` / `plugin_install` | ✅ target the in-prefix path with copy semantics |
 | `elevate` | UAC/`runas` — N/A on Linux (prefix is user-owned); stub stays a no-op |
 | `dotnet` | .NET gate for the Windows installer — N/A; gate the UI off |
-| `disk` | free-space via WinAPI → statvfs on Linux |
+| `disk` | **not done** — free space is read through WinAPI; the Linux side is a stub that reports nothing (statvfs would do it) |
 | `compat` | RUNASADMIN registry flag — Windows-only; gated off |
-| self-update | downloads/relaunches an `.exe` → ship + swap an **AppImage** (same signed-manifest hash-pin model) |
+| self-update | ✅ the **AppImage** swaps itself in place (same signed-manifest hash-pin model); a `.deb` install is notify-only |
 
 ## Packaging — "deb vs others"
 
@@ -91,27 +91,54 @@ glibc floor and it stops launching on older host distros; see the comment in
 
 1. ✅ **Launch through Wine** (`ncp-host::linux` + the `cfg(not(windows))` glue),
    test-covered. — *PR #6.*
-2. **Lutris/Wine-prefix detection** — parse `~/.config/lutris/games/*.yml`
+2. ✅ **Lutris/Wine-prefix detection** — parse `~/.config/lutris/games/*.yml`
    (+ common prefix scan) → the UT4 root inside `drive_c`. Pure-function +
-   tests; MVP falls back to the manual folder-pick.
-3. **Plugin-into-prefix** — confirm `install`/`plugin_install` target the
-   in-prefix path with copy semantics; integration-test against a fixture tree.
-4. **AppImage packaging + CI artifact** — Tauri Linux bundle; `webkit2gtk-4.1`;
-   add a CI job that uploads the AppImage.
-5. **Self-update for Linux** — a Linux `launcher` asset + the AppImage swap path
-   (reuse the hash-pin model).
-6. **UI gating** — hide the Windows-installer / .NET / elevation paths on Linux.
-7. **Lutris-env fidelity** — launch via the game's configured runner/DXVK
-   (detect Lutris's wine bin + env) instead of system `wine`.
-8. **Visual/game validation** — `xvfb` smoke + VNC/in-person on the Ubuntu box.
+   tests; falls back to the manual folder-pick.
+3. ✅ **Plugin-into-prefix** — `install`/`plugin_install` target the in-prefix
+   path with copy semantics.
+4. ✅ **AppImage packaging + CI artifact** — Tauri Linux bundle;
+   `webkit2gtk-4.1`; the `build (AppImage + deb)` CI job uploads both.
+5. ✅ **Self-update for Linux** — the manifest's `launcher_linux` entry + the
+   in-place AppImage swap (same hash-pin model).
+6. ✅ **UI gating** — Linux shows its own "getting UT4" guidance instead of the
+   Windows installer.
+7. ✅ **Lutris-env fidelity** — launches via the game's configured runner and
+   environment instead of system `wine`; override in Settings.
+8. **Visual/game validation** — ongoing, through reports from Linux players
+   (see Status).
 
 ## Status
 
-Increment 1 (launch) is done and **verified Linux-clippy-clean for `ncp-host`**
-from the Windows dev box (cross-compile; the full app — `ncp-net`/`src-tauri` —
-needs real Linux). **Heads-up:** `main`'s CI is pre-existing red on
-`clippy`/`audit`/`fmt` (manual ff merges, not CI-gated); enabling the Linux build
-is also a good prompt to clear that debt.
+*Last checked against the code: 2026-12-25 (launcher 1.12.0).*
+
+The Linux launcher is **shipped**, not a plan. Every release carries an AppImage
+and a `.deb`, both built by CI (`build (AppImage + deb)`, pinned to
+`ubuntu-22.04`) from the full app, not just `ncp-host`.
+
+What works today:
+
+- **Launch through Wine/Proton**, using the game's own Lutris runner and
+  environment when Lutris knows the game, with an explicit runner override in
+  Settings → Wine/Proton (Linux).
+- **Finding the install** from Lutris's game configs, with the manual folder
+  pick as the fallback.
+- **NetcodePlus, the content paks, UT4AC and the ini changes** are written
+  inside the Wine prefix.
+- **Self-update:** the AppImage replaces itself in place from the signed
+  manifest's `launcher_linux` entry. A `.deb` install, or an AppImage in a
+  folder you can't write to (such as `/opt`), is only told that an update exists.
+
+What does not:
+
+- **Installing UT4 itself.** The installer is a Windows program; on Linux the
+  launcher shows how to get the game and then manages it.
+- **The UT99 and UT2004 tabs** are Windows-only for now.
+- **Free disk space** is not checked before a download.
+
+CI on `main` is green, and a red check there is a real failure; the old note
+here about it being red no longer applies. The Linux builds are not run by a
+maintainer before each release, so reports from Linux players are how a
+regression gets noticed.
 
 ## Troubleshooting
 
@@ -147,16 +174,23 @@ sudo usermod -aG render,video "$USER"   # idempotent — safe if already a membe
 # then log out and back in
 ```
 
-### Won't launch on Arch / Fedora — bundled `libwayland-client` mismatch
+### Won't launch on Arch / Fedora — bundled `libwayland-client` (old or self-built AppImages only)
 
-The AppImage can over-bundle `libwayland-client.so.0`, which then mismatches the
-host Mesa/compositor on rolling distros and prevents startup. Preload the host
-copy as a fallback:
+**Released AppImages from 1.6.2 on do not have this problem.** linuxdeploy
+over-bundles `libwayland-client.so.0`, which mismatches the host Mesa/compositor
+on rolling distros and prevents startup. CI removes it after bundling (commit
+`c9c8e1e`, the "Strip host-provided libwayland-client" step in `ci.yml`, which
+fails the build if the library is still there), and every release is cut from
+that CI artifact. Reported running fine on Fedora 45 (Kurrgan, 2026-12).
+
+It can still happen with an AppImage **older than 1.6.2**, or one **you built
+yourself** with `tauri build`: only CI strips the library. In that case, preload
+the host copy:
 
 ```bash
 env LD_PRELOAD="$(ldconfig -p | grep -m1 libwayland-client.so.0 | awk '{print $NF}')" \
   ./UT4-Community-Launcher-x86_64.AppImage
 ```
 
-(Ubuntu/Debian are unaffected — the host provides a matching
+(Ubuntu/Debian are unaffected either way — the host provides a matching
 `libwayland-client`.)

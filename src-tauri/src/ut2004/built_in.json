@@ -1,0 +1,777 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-24T00:00:00Z",
+  "expires_at": "2099-01-01T00:00:00Z",
+  "sequence": 0,
+  "min_launcher_version": "1.10.0",
+  "testing_patch": {
+    "tag": "3374-rc3",
+    "windows": {
+      "url": "https://github.com/OldUnreal/UT2004Patches/releases/download/3374-rc3/OldUnreal-UT2004Patch3374-Windows-d906d39a.zip",
+      "sha256": "16bd65fcf736163e1f00fbb9404a492489bea6869d87496dcd15c2fed4d96dd2",
+      "size_bytes": 47460147
+    },
+    "core_sha256": "eb4ef5b451da7db3e4ac7f8242966578f481b98d8453e60768182b9ac54fac88",
+    "note": "OldUnreal's release candidate. It is not a final release: ask your PUG community whether its servers and anti-cheat accept it before you patch."
+  },
+  "presets": [
+    {
+      "id": "competitive-tam",
+      "name": "Competitive TAM",
+      "description": "The community's competitive ini: full screen, its Direct3D 9 render settings, detail, sound and network settings, with no vsync, decals, coronas, dynamic lights, weather, mouse smoothing or weapon bob. Your name, binds, sensitivity, FOV, resolution, refresh rate, frame rate limits, brightness and volumes stay as they are.",
+      "settings": [
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.Engine",
+          "key": "RenderDevice",
+          "values": [
+            "D3D9Drv.D3D9RenderDevice"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "StartupFullscreen",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "DetailTextures",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "HighDetailActors",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "SuperHighDetailActors",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "ForceHighestWorldDetail",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UsePrecaching",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseTrilinear",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "ReduceMouseLag",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseTripleBuffering",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseHardwareTL",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseHardwareVS",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseCubemaps",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseCompressedLightmaps",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseStencil",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "Use16bit",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "Use16bitTextures",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "MaxPixelShaderVersion",
+          "values": [
+            "255"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseVSync",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "LevelOfAnisotropy",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "DetailTexMipBias",
+          "values": [
+            "0.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "DefaultTexMipBias",
+          "values": [
+            "-0.500000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "UseNPatches",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "TesselationFactor",
+          "values": [
+            "1.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "CheckForOverflow",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "EnableSelectionFix",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "DebugSelectionFix",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "DecompressTextures",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "TerrainLOD",
+          "values": [
+            "0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "SkyboxHack",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "D3D9Drv.D3D9RenderDevice",
+          "key": "LowQualityTerrain",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.GameEngine",
+          "key": "CacheSizeMegs",
+          "values": [
+            "32"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.GameEngine",
+          "key": "UseSound",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.GameEngine",
+          "key": "UseStaticMeshBatching",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "ScreenFlashes",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "NoLighting",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "AnimMeshDynamicLOD",
+          "values": [
+            "0.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "Decals",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "Coronas",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "DecoLayers",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "Projectors",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "NoDynamicLights",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "ReportDynamicUploads",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailInterface",
+          "values": [
+            "Higher"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailTerrain",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailWeaponSkin",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailPlayerSkin",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailWorld",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailRenderMap",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "TextureDetailLightmap",
+          "values": [
+            "UltraHigh"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "NoFractalAnim",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "WeatherEffects",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "WinDrv.WindowsClient",
+          "key": "DrawDistanceLOD",
+          "values": [
+            "1.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "UseEAX",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "Use3DSound",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "UsePrecache",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "Channels",
+          "values": [
+            "128"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "DopplerFactor",
+          "values": [
+            "1.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "Rolloff",
+          "values": [
+            "0.300000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "TimeBetweenHWUpdates",
+          "values": [
+            "15.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "DisablePitch",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "ALAudio.ALAudioSubsystem",
+          "key": "LowQualitySound",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "AllowDownloads",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "ConnectionTimeout",
+          "values": [
+            "30.0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "InitialConnectTimeout",
+          "values": [
+            "200.0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "AckTimeout",
+          "values": [
+            "1.0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "KeepAliveTime",
+          "values": [
+            "0.2"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "MaxClientRate",
+          "values": [
+            "100000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "MaxInternetClientRate",
+          "values": [
+            "100000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "RelevantTimeout",
+          "values": [
+            "5.0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "SpawnPrioritySeconds",
+          "values": [
+            "1.0"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.TcpNetDriver",
+          "key": "InvalidActorLimit",
+          "values": [
+            "50"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.DemoRecDriver",
+          "key": "MaxClientRate",
+          "values": [
+            "25000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.DemoRecDriver",
+          "key": "NetServerMaxTickRate",
+          "values": [
+            "30"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.DemoRecDriver",
+          "key": "LanServerMaxTickRate",
+          "values": [
+            "30"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.GameInfo",
+          "key": "GoreLevel",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "PhysicsDetailLevel",
+          "values": [
+            "PDL_Low"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "MeshLODDetailLevel",
+          "values": [
+            "MDL_Ultra"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "bLowSoundDetail",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "DecalStayScale",
+          "values": [
+            "1.000000"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "bNeverPrecache",
+          "values": [
+            "false"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "bShouldPreload",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "UT2004.ini",
+          "section": "Engine.LevelInfo",
+          "key": "bDesireSkinPreload",
+          "values": [
+            "True"
+          ]
+        },
+        {
+          "file": "User.ini",
+          "section": "Engine.PlayerInput",
+          "key": "MouseSmoothingMode",
+          "values": [
+            "0"
+          ]
+        },
+        {
+          "file": "User.ini",
+          "section": "Engine.PlayerInput",
+          "key": "MouseSmoothingStrength",
+          "values": [
+            "0.000000"
+          ]
+        },
+        {
+          "file": "User.ini",
+          "section": "Engine.PlayerInput",
+          "key": "MouseAccelThreshold",
+          "values": [
+            "0.000000"
+          ]
+        },
+        {
+          "file": "User.ini",
+          "section": "Engine.PlayerController",
+          "key": "bLandingShake",
+          "values": [
+            "False"
+          ]
+        },
+        {
+          "file": "User.ini",
+          "section": "Engine.Pawn",
+          "key": "bWeaponBob",
+          "values": [
+            "False"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "server-browser",
+      "name": "Working server browser",
+      "description": "Epic's master servers are offline. This points the in-game server browser at the community's.",
+      "settings": [
+        {
+          "file": "UT2004.ini",
+          "section": "IpDrv.MasterServerLink",
+          "key": "MasterServerList",
+          "values": [
+            "(Address=\"ut2004master.333networks.com\",Port=28902)",
+            "(Address=\"ut2004master.gonespy.com\",Port=28902)",
+            "(Address=\"ut2004master.errorist.eu\",Port=28902)",
+            "(Address=\"master.frag-net.com\",Port=28902)",
+            "(Address=\"master.noccer.de\",Port=28902)",
+            "(Address=\"utmaster.openspy.net\",Port=28902)"
+          ]
+        }
+      ]
+    }
+  ],
+  "content": [],
+  "servers": [
+    {
+      "name": "Chicago (CHI1)",
+      "address": "74.91.119.155:7777"
+    },
+    {
+      "name": "Dallas (DAL1)",
+      "address": "74.91.114.46:7777"
+    },
+    {
+      "name": "New Jersey (F1)",
+      "address": "66.135.17.5:7777"
+    },
+    {
+      "name": "New York (B1)",
+      "address": "74.91.116.251:7777"
+    },
+    {
+      "name": "New York (B5, Wipeout)",
+      "address": "74.91.116.251:5555"
+    },
+    {
+      "name": "New York (B6, Wipeout)",
+      "address": "74.91.116.251:3333"
+    }
+  ]
+}
