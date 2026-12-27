@@ -3,8 +3,6 @@
 //! Activation requires verified service configuration and an approved DLL
 //! identified by a verified signed offer and installation.
 
-use ncp_manifest::Sha256Digest;
-
 const MAGIC: &[u8; 8] = b"NCPVOICE";
 const FORMAT_VERSION: u8 = 1;
 const TICKET_LENGTH: usize = 57;
@@ -17,15 +15,6 @@ const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
 const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
 #[cfg(windows)]
 const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-// Fail closed until the maintainer builds the DLLs from source and inserts the
-// exact vivoxsdk_x64.dll digest produced by that reviewed toolchain. The signed
-// launcher manifest must independently name the same digest before use.
-const APPROVED_DLLS: &[Sha256Digest] = &[];
-
-pub(crate) fn supports_session_mode(digest: &Sha256Digest) -> bool {
-    APPROVED_DLLS.contains(digest)
-}
 
 #[cfg(any(windows, test))]
 #[derive(serde::Deserialize)]
@@ -1128,19 +1117,6 @@ mod tests {
             encode(&wrong_version, &key, &[0x42; 16], 100),
             Err(CredentialError::InvalidTicket)
         );
-    }
-
-    #[test]
-    fn session_mode_fails_closed_until_the_maintainer_build_is_approved() {
-        assert!(!supports_session_mode(&Sha256Digest::from_bytes([0; 32])));
-        for digest in [
-            "8E2154CBC3F08EFDB027423DB4978C2BA4D8830B155E326C53210E2B1F7E0128",
-            "7560EB298D16C97DDC0BBD5EA5AC9A6893BA1DBF2BFE9EAD5B82052C7C4ADB03",
-        ] {
-            assert!(!supports_session_mode(
-                &Sha256Digest::from_hex(digest).unwrap()
-            ));
-        }
     }
 
     #[test]

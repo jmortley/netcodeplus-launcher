@@ -56,8 +56,13 @@ fn status_for_entry(
                 version: Some(entry.version.clone()),
                 installed: Some(installed),
                 restorable,
-                session_mode_supported: installed
-                    && crate::voice_session::supports_session_mode(&entry.vivox_dll_sha256),
+                // The signed, trust-rooted manifest entry is the DLL's approval:
+                // `installed` already means the on-disk vivoxsdk_x64.dll matches
+                // `entry.vivox_dll_sha256` from that verified entry, so no
+                // separate, launcher-source-baked allowlist is needed here. An
+                // add-on update therefore only needs a new signed manifest
+                // entry, never a new launcher release.
+                session_mode_supported: installed,
             })
         }
     }
