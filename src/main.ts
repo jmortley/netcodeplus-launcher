@@ -6094,13 +6094,16 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
         <div><strong>Convergence: voice and game enhancements${version}</strong> — ${stale ? "an existing installation needs to be restored before this offer can be installed." : "optional community voice chat and an in-game speaking overlay with player names and team colors."}</div>
         <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
         ${stale ? '<div class="warn">The installed Convergence version no longer matches the current signed offer. Restore the previous DLLs first; after that, this card will offer the current version.</div>' : '<div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>'}
-        <div class="game-install-actions">${!stale && status.offered ? '<button id="convergence-install" type="button">Download &amp; install</button>' : ""}${stale ? '<button id="convergence-uninstall" type="button" class="link-btn">Restore previous DLLs</button>' : ""}</div>
+        <div class="game-install-actions">${!stale && status.offered ? '<button id="convergence-install" type="button">Download &amp; install</button>' : ""}${stale && status.offered ? '<button id="convergence-update" type="button">Update to current offer</button>' : ""}${stale ? '<button id="convergence-uninstall" type="button" class="link-btn">Restore previous DLLs</button>' : ""}</div>
         ${stale ? `<label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${state.convergenceVoice ? " checked" : ""} /> Request Convergence voice (currently unavailable)</label>` : ""}
         <div id="convergence-status" class="launch-status"></div>
       </div>`;
     document
       .getElementById("convergence-install")
       ?.addEventListener("click", () => void doConvergenceInstall(root));
+    document
+      .getElementById("convergence-update")
+      ?.addEventListener("click", () => void doConvergenceUpdate(root));
     document
       .getElementById("convergence-uninstall")
       ?.addEventListener("click", () => void doConvergenceUninstall(root));
@@ -6144,6 +6147,32 @@ function wireConvergenceVoiceToggle(status: ConvergenceStatus): void {
       toggle.disabled = false;
     }
   });
+}
+
+async function doConvergenceUpdate(root: string): Promise<void> {
+  const ok = await confirm(
+    "Update Convergence? The launcher will restore the previous DLLs, then download and verify the current signed offer. UT4 must be closed during the update.",
+    { title: "Update Convergence", kind: "warning", okLabel: "Update", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const section = document.getElementById("convergence-section");
+  if (section) section.innerHTML = '<div class="game-install"><div class="src">Restoring the previous DLLs before updating Convergence…</div></div>';
+  try {
+    await invoke("convergence_restore", { root });
+    await invoke("convergence_install", { root, consent: true });
+    await upgradeConvergenceSection(root);
+    const status = document.getElementById("convergence-status");
+    if (status) status.innerHTML = `<span class="ok">Convergence updated to the current signed offer.</span>`;
+  } catch (err) {
+    await upgradeConvergenceSection(root);
+    const status = document.getElementById("convergence-status");
+    if (status) {
+      status.innerHTML = `<span class="warn">Convergence update failed after restore: ${escape(String(err))}</span>`;
+    } else if (section) {
+      section.innerHTML = `<div class="game-install"><div class="warn">Convergence update failed after restore: ${escape(String(err))}</div></div>`;
+    }
+    console.error("convergence update failed:", err);
+  }
 }
 
 async function doConvergenceInstall(root: string): Promise<void> {
