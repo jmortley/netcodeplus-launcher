@@ -45,14 +45,9 @@ const RELOGIN: &str = "RELOGIN_REQUIRED";
 
 // Voice enrollment is opt-in and uses its own short-lived credential lock.
 static VOICE_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static FRIENDS_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn lock_voice_session() -> tokio::sync::MutexGuard<'static, ()> {
     VOICE_SESSION_LOCK.lock().await
-}
-
-async fn lock_friends_session() -> tokio::sync::MutexGuard<'static, ()> {
-    FRIENDS_SESSION_LOCK.lock().await
 }
 
 const VOICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
@@ -151,15 +146,8 @@ fn clear_refresh() {
 /// POST a form to the token endpoint with the Launcher client's Basic auth.
 async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> {
     let client = ncp_net::Client::new()?;
-    post_token_with_client(&client, form).await
-}
-
-async fn post_token_with_client(
-    client: &ncp_net::Client,
-    form: &[(&str, &str)],
-) -> Result<String, ncp_net::NetError> {
     ncp_net::post_form(
-        client,
+        &client,
         TOKEN_URL,
         &[("authorization", LAUNCHER_BASIC)],
         form,
@@ -312,60 +300,6 @@ pub fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
     st.ut4_display_name = None;
     st.ut4_account_id = None;
     ncp_host::state::write(&path, &st).map_err(|e| e.to_string())
-}
-
-/// Refresh the signed-in account for friends API calls without exposing the
-/// refresh token to the friends module or the webview.
-pub(crate) async fn refresh_friends_session(
-    app: &tauri::AppHandle,
-) -> Result<(String, String), String> {
-    let _session = lock_friends_session().await;
-    let state = ncp_host::state::read(&state_path(app)?)
-        .map_err(|error| error.to_string())?
-        .unwrap_or_default();
-    let own_id = state
-        .ut4_account_id
-        .as_deref()
-        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| "A verified account ID is required; sign in again".to_string())?;
-    let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
-    let client = ncp_net::Client::credential_client().map_err(|error| error.to_string())?;
-    let body = post_token_with_client(
-        &client,
-        &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
-    )
-    .await
-    .map_err(|error| match error {
-        ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
-            clear_refresh();
-            RELOGIN.to_string()
-        }
-        other => other.to_string(),
-    })?;
-    let token: TokenResponse =
-        serde_json::from_str(&body).map_err(|error| format!("bad token response: {error}"))?;
-    if !token.refresh_token.is_empty() {
-        store_refresh(&token.refresh_token)?;
-    }
-    let refreshed_id = token.account_id.as_str();
-    let refreshed_id = (refreshed_id.len() == 32
-        && refreshed_id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    .then(|| refreshed_id.to_ascii_lowercase())
-    .ok_or_else(|| "Refreshed account ID is invalid; sign in again".to_string())?;
-    if refreshed_id != own_id {
-        return Err("Refreshed account does not match the signed-in account; sign in again".into());
-    }
-    if token.access_token.is_empty()
-        || token.access_token.len() > 2048
-        || !token
-            .access_token
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
-    {
-        return Err("Invalid access token in master-server response".into());
-    }
-    Ok((own_id, format!("Bearer {}", token.access_token)))
 }
 
 /// Produce fresh launch credentials: refresh the session (rotating + re-storing
