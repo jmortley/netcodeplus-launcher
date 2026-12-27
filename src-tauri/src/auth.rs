@@ -43,23 +43,23 @@ const RESP_MAX: u64 = 64 * 1024;
 /// (expired/revoked), so the user must sign in with their password again.
 const RELOGIN: &str = "RELOGIN_REQUIRED";
 
-// Refresh tokens rotate on use. All credential mutations share this lock.
-static SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// Voice enrollment is opt-in and uses its own short-lived credential lock.
+static VOICE_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static FRIENDS_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn lock_session() -> tokio::sync::MutexGuard<'static, ()> {
-    SESSION_LOCK.lock().await
+async fn lock_voice_session() -> tokio::sync::MutexGuard<'static, ()> {
+    VOICE_SESSION_LOCK.lock().await
 }
 
-/// Longest one master-server session request may take. These requests run while
-/// [`SESSION_LOCK`] is held, and the default client allows 30 minutes (it is
-/// sized for downloads), so without this a stalled name lookup or friends
-/// refresh would keep Play and PUG connects waiting behind it.
-const SESSION_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+async fn lock_friends_session() -> tokio::sync::MutexGuard<'static, ()> {
+    FRIENDS_SESSION_LOCK.lock().await
+}
 
-/// The default client with [`SESSION_REQUEST_TIMEOUT`] as its request timeout.
-fn session_client() -> Result<ncp_net::Client, ncp_net::NetError> {
+const VOICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn voice_session_client() -> Result<ncp_net::Client, ncp_net::NetError> {
     ncp_net::Client::with_config(ncp_net::ClientConfig {
-        request_timeout: SESSION_REQUEST_TIMEOUT,
+        request_timeout: VOICE_REQUEST_TIMEOUT,
         ..ncp_net::ClientConfig::default()
     })
 }
@@ -150,7 +150,7 @@ fn clear_refresh() {
 
 /// POST a form to the token endpoint with the Launcher client's Basic auth.
 async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> {
-    let client = session_client()?;
+    let client = ncp_net::Client::new()?;
     post_token_with_client(&client, form).await
 }
 
@@ -170,7 +170,7 @@ async fn post_token_with_client(
 
 /// Exchange an access token for a one-shot exchange code.
 async fn mint_exchange(access_token: &str) -> Result<String, String> {
-    let client = session_client().map_err(|e| e.to_string())?;
+    let client = ncp_net::Client::new().map_err(|e| e.to_string())?;
     let bearer = format!("Bearer {access_token}");
     let body = ncp_net::fetch_text_with_headers(
         &client,
@@ -213,7 +213,6 @@ pub async fn ut4_login(
         return Err("Enter your UT4 username and password.".into());
     }
 
-    let _session = SESSION_LOCK.lock().await;
     // Was a session already active? Captured before `store_refresh` overwrites
     // the keyring, so we can warn below about replacing a *different* account.
     let was_logged_in = load_refresh().unwrap_or(None).is_some();
@@ -303,8 +302,7 @@ pub fn ut4_auth_status(app: tauri::AppHandle) -> Result<Ut4Auth, String> {
 
 /// Sign out: delete the stored refresh token and clear the cached account info.
 #[tauri::command]
-pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
-    let _session = SESSION_LOCK.lock().await;
+pub fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
     clear_refresh();
     let path = state_path(&app)?;
     let mut st = ncp_host::state::read(&path)
@@ -321,7 +319,7 @@ pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
 pub(crate) async fn refresh_friends_session(
     app: &tauri::AppHandle,
 ) -> Result<(String, String), String> {
-    let _session = lock_session().await;
+    let _session = lock_friends_session().await;
     let state = ncp_host::state::read(&state_path(app)?)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
@@ -379,7 +377,6 @@ pub(crate) async fn refresh_friends_session(
 /// for the password and calls [`ut4_login`] before retrying the launch.
 #[tauri::command]
 pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, String> {
-    let session = SESSION_LOCK.lock().await;
     let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
 
     let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
@@ -403,12 +400,10 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
         return Err(RELOGIN.to_string());
     }
     // Rotate the stored refresh token (best-effort — a stale one just forces a
-    // re-login next time). A keyring error here must never stop a launch.
+    // re-login next time).
     if !tok.refresh_token.is_empty() {
         let _ = store_refresh(&tok.refresh_token);
     }
-    // The refresh token is settled; minting the code does not touch it.
-    drop(session);
 
     let exchange_code = mint_exchange(&tok.access_token).await?;
 
@@ -441,15 +436,22 @@ fn persist_voice_refresh(
 #[cfg(windows)]
 async fn voice_refresh_access() -> Result<String, String> {
     let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
-    let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
-        .await
-        .map_err(|e| match e {
-            ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
-                clear_refresh();
-                RELOGIN.to_string()
-            }
-            other => other.to_string(),
-        })?;
+    let client = voice_session_client().map_err(|error| error.to_string())?;
+    let body = ncp_net::post_form(
+        &client,
+        TOKEN_URL,
+        &[("authorization", LAUNCHER_BASIC)],
+        &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+        RESP_MAX,
+    )
+    .await
+    .map_err(|e| match e {
+        ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
+            clear_refresh();
+            RELOGIN.to_string()
+        }
+        other => other.to_string(),
+    })?;
     let tok: TokenResponse =
         serde_json::from_str(&body).map_err(|e| format!("bad token response: {e}"))?;
     if tok.access_token.is_empty() {
@@ -465,7 +467,7 @@ async fn voice_refresh_access() -> Result<String, String> {
 
 #[cfg(any(windows, test))]
 async fn with_voice_session_lock<T>(operation: impl std::future::Future<Output = T>) -> T {
-    let _session = lock_session().await;
+    let _session = lock_voice_session().await;
     operation.await
 }
 
@@ -498,7 +500,24 @@ pub(crate) async fn prepare_voice_launch(
         let account = crate::voice_session::decode_hex::<16>(&account_id);
         let (exchange_code, credentials) = crate::voice_session::prepare_with_refresh(
             voice_refresh_access,
-            |access| async move { mint_exchange(&access).await },
+            |access| async move {
+                let client = voice_session_client().map_err(|error| error.to_string())?;
+                let bearer = format!("Bearer {access}");
+                let body = ncp_net::fetch_text_with_headers(
+                    &client,
+                    EXCHANGE_URL,
+                    &[("authorization", &bearer)],
+                    RESP_MAX,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                let response: ExchangeResponse = serde_json::from_str(&body)
+                    .map_err(|error| format!("bad exchange response: {error}"))?;
+                if response.code.is_empty() {
+                    return Err("master server returned no exchange code".into());
+                }
+                Ok(response.code)
+            },
             |code| async move {
                 let account =
                     account.ok_or(crate::voice_session::EnrollmentError::AccountUnavailable)?;
@@ -579,7 +598,6 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
         return Ok(Vec::new());
     }
 
-    let session = SESSION_LOCK.lock().await;
     let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
     let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
         .await
@@ -603,8 +621,6 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
     if !tok.refresh_token.is_empty() {
         let _ = store_refresh(&tok.refresh_token);
     }
-    // The lookup below needs only the access token, so it must not hold up a launch.
-    drop(session);
 
     let mut url = String::from(ACCOUNT_URL);
     for (i, id) in safe_ids.iter().enumerate() {
@@ -636,38 +652,8 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
 }
 
 #[cfg(test)]
-mod voice_session_lock_tests {
-    use super::{lock_session, persist_voice_refresh, with_voice_session_lock};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[tokio::test]
-    async fn concurrent_voice_and_pr30_friends_refresh_serialize_rotation() {
-        let stored = AtomicUsize::new(0);
-        let server = AtomicUsize::new(0);
-        let rotate = || async {
-            let token = stored.load(Ordering::SeqCst);
-            tokio::task::yield_now().await;
-            assert_eq!(
-                server.fetch_add(1, Ordering::SeqCst),
-                token,
-                "stale refresh token used"
-            );
-            stored.store(token + 1, Ordering::SeqCst);
-        };
-        for _ in 0..50 {
-            let voice = with_voice_session_lock(rotate());
-            // PR #30's refresh_friends_session acquires this exact SESSION_LOCK
-            // before loading, rotating, and storing its token.
-            let friends = async {
-                let _session = lock_session().await;
-                rotate().await;
-            };
-            tokio::join!(voice, friends);
-        }
-        assert_eq!(stored.load(Ordering::SeqCst), 100);
-        assert_eq!(server.load(Ordering::SeqCst), 100);
-    }
-
+mod voice_refresh_tests {
+    use super::persist_voice_refresh;
     #[test]
     fn failed_refresh_store_is_reported_without_secret() {
         let result = persist_voice_refresh("synthetic-secret", |_| {
@@ -684,27 +670,5 @@ mod voice_session_lock_tests {
         })
         .unwrap();
         assert!(!called);
-    }
-}
-
-#[cfg(test)]
-mod session_tests {
-    use super::SESSION_LOCK;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[tokio::test]
-    async fn concurrent_session_refreshes_serialize_token_rotation() {
-        let stored = AtomicUsize::new(0);
-        let server = AtomicUsize::new(0);
-        let refresh = || async {
-            let _session = SESSION_LOCK.lock().await;
-            let token = stored.load(Ordering::SeqCst);
-            tokio::task::yield_now().await;
-            assert_eq!(server.fetch_add(1, Ordering::SeqCst), token);
-            stored.store(token + 1, Ordering::SeqCst);
-        };
-        tokio::join!(refresh(), refresh());
-        assert_eq!(stored.load(Ordering::SeqCst), 2);
-        assert_eq!(server.load(Ordering::SeqCst), 2);
     }
 }

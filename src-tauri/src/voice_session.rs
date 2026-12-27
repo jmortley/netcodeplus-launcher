@@ -11,8 +11,11 @@ const TICKET_LENGTH: usize = 57;
 const TICKET_VERSION: u8 = 1;
 const KEY_LENGTH: usize = 32;
 pub(crate) const BLOB_LENGTH: usize = MAGIC.len() + 1 + TICKET_LENGTH + KEY_LENGTH;
+#[cfg(any(windows, test))]
 const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
+#[cfg(any(windows, test))]
 const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
+#[cfg(any(windows, test))]
 const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 // Fail closed until the maintainer builds the DLLs from source and inserts the
@@ -24,6 +27,7 @@ pub(crate) fn supports_session_mode(digest: &Sha256Digest) -> bool {
     APPROVED_DLLS.contains(digest)
 }
 
+#[cfg(any(windows, test))]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ServiceConfiguration {
@@ -32,6 +36,7 @@ struct ServiceConfiguration {
     ticket_ttl_seconds: u64,
 }
 
+#[cfg(any(windows, test))]
 fn service_configuration_approved(response: &str) -> bool {
     serde_json::from_str::<ServiceConfiguration>(response).is_ok_and(|configuration| {
         configuration
@@ -74,13 +79,17 @@ pub(crate) async fn service_configuration_verified(base_url: &str) -> Result<boo
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnrollmentError {
+    #[cfg(any(windows, test))]
     SignedOut,
     CodeMint,
     AccountUnavailable,
+    #[cfg(any(windows, test))]
     InvalidCode,
+    #[cfg(any(windows, test))]
     ClientUnavailable,
     RequestFailed,
     TimedOut,
+    #[cfg(any(windows, test))]
     InvalidClock,
     InvalidResponse,
     InvalidTicket,
@@ -91,13 +100,17 @@ pub(crate) enum EnrollmentError {
 impl EnrollmentError {
     pub(crate) fn warning(self) -> String {
         let reason = match self {
+            #[cfg(any(windows, test))]
             Self::SignedOut => "sign in to enroll",
             Self::CodeMint => "could not obtain an enrollment code",
             Self::AccountUnavailable => "account ID unavailable or invalid",
+            #[cfg(any(windows, test))]
             Self::InvalidCode => "invalid enrollment code",
+            #[cfg(any(windows, test))]
             Self::ClientUnavailable => "enrollment client unavailable",
             Self::RequestFailed => "enrollment request failed",
             Self::TimedOut => "enrollment timed out",
+            #[cfg(any(windows, test))]
             Self::InvalidClock => "system clock is invalid",
             Self::InvalidResponse => "invalid enrollment response",
             Self::InvalidTicket => "invalid enrollment ticket",
