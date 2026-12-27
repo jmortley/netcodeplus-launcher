@@ -47,6 +47,7 @@ fn service_configuration_approved(response: &str) -> bool {
     })
 }
 
+#[cfg(any(windows, test))]
 fn service_endpoint(base_url: &str, path: &str) -> Result<String, String> {
     let parsed =
         url::Url::parse(base_url).map_err(|_| "voice service URL is invalid".to_string())?;
@@ -77,6 +78,7 @@ pub(crate) async fn service_configuration_verified(base_url: &str) -> Result<boo
     Ok(service_configuration_approved(&response))
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnrollmentError {
     #[cfg(any(windows, test))]
@@ -97,6 +99,7 @@ pub(crate) enum EnrollmentError {
     InvalidCredentials,
 }
 
+#[cfg(any(windows, test))]
 impl EnrollmentError {
     pub(crate) fn warning(self) -> String {
         let reason = match self {
@@ -123,6 +126,7 @@ impl EnrollmentError {
 
 /// Mint and redeem the enrollment code before minting the game's distinct code.
 /// Enrollment failure is deliberately nonfatal; the game code is still minted.
+#[cfg(any(windows, test))]
 #[allow(dead_code)]
 pub(crate) async fn prepare_codes<M, MF, E, EF, T>(
     access_token: &str,
@@ -144,6 +148,7 @@ where
     .await
 }
 
+#[cfg(any(windows, test))]
 async fn prepare_codes_with_timeout<M, MF, E, EF, T>(
     access_token: &str,
     mut mint: M,
@@ -167,6 +172,7 @@ where
     Ok((game, voice))
 }
 
+#[cfg(any(windows, test))]
 #[allow(dead_code)]
 pub(crate) async fn prepare_with_refresh<R, RF, M, MF, E, EF, T>(
     refresh: R,
@@ -193,6 +199,7 @@ pub(crate) enum CredentialError {
     InvalidTransportKey,
 }
 
+#[cfg(any(windows, test))]
 #[derive(serde::Deserialize)]
 struct EnrollmentResponse {
     ticket: String,
@@ -218,6 +225,7 @@ pub(crate) fn decode_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 /// Parse only the expected ticket service response. Never include a response
 /// body in errors: it may contain a relay key.
+#[cfg(any(windows, test))]
 #[allow(dead_code)]
 fn parse_enrollment(
     response: &str,

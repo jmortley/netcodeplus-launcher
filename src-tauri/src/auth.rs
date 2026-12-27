@@ -44,14 +44,18 @@ const RESP_MAX: u64 = 64 * 1024;
 const RELOGIN: &str = "RELOGIN_REQUIRED";
 
 // Voice enrollment is opt-in and uses its own short-lived credential lock.
+#[cfg(windows)]
 static VOICE_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[cfg(windows)]
 async fn lock_voice_session() -> tokio::sync::MutexGuard<'static, ()> {
     VOICE_SESSION_LOCK.lock().await
 }
 
+#[cfg(windows)]
 const VOICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+#[cfg(windows)]
 fn voice_session_client() -> Result<ncp_net::Client, ncp_net::NetError> {
     ncp_net::Client::with_config(ncp_net::ClientConfig {
         request_timeout: VOICE_REQUEST_TIMEOUT,
@@ -399,7 +403,7 @@ async fn voice_refresh_access() -> Result<String, String> {
     Ok(access_token)
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 async fn with_voice_session_lock<T>(operation: impl std::future::Future<Output = T>) -> T {
     let _session = lock_voice_session().await;
     operation.await
