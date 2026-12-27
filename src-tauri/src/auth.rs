@@ -386,10 +386,21 @@ pub(crate) async fn prepare_voice_launch(
     let username = st.ut4_username.ok_or_else(|| RELOGIN.to_string())?;
     let account_id = st.ut4_account_id.unwrap_or_default();
     let account = crate::voice_session::decode_hex::<16>(&account_id);
-    let exchange_code = mint_exchange(&tok.access_token).await?;
-    let credentials = match account {
-        Some(account) => crate::voice_session::enroll(service_url, &exchange_code, &account).await,
-        None => Err(crate::voice_session::EnrollmentError::AccountUnavailable),
+    let (exchange_code, credentials) = match account {
+        Some(account) => {
+            crate::voice_session::prepare_codes(
+                &tok.access_token,
+                |access_token| async move { mint_exchange(&access_token).await },
+                |enrollment_code| async move {
+                    crate::voice_session::enroll(service_url, &enrollment_code, &account).await
+                },
+            )
+            .await?
+        }
+        None => (
+            mint_exchange(&tok.access_token).await?,
+            Err(crate::voice_session::EnrollmentError::AccountUnavailable),
+        ),
     };
     Ok((
         Ut4LaunchAuth {
