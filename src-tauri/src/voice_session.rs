@@ -36,7 +36,6 @@ fn service_configuration_approved(response: &str) -> bool {
     })
 }
 
-#[cfg(any(windows, test))]
 fn service_endpoint(base_url: &str, path: &str) -> Result<String, String> {
     let parsed =
         url::Url::parse(base_url).map_err(|_| "voice service URL is invalid".to_string())?;
@@ -55,7 +54,10 @@ fn service_endpoint(base_url: &str, path: &str) -> Result<String, String> {
     Ok(format!("{}/{}", base_url.trim_end_matches('/'), path))
 }
 
-#[cfg(windows)]
+pub(crate) fn service_url_valid(base_url: &str) -> bool {
+    service_endpoint(base_url, "configuration").is_ok()
+}
+
 pub(crate) fn relay_configuration_valid(host: &str, port: u16) -> bool {
     !host.is_empty()
         && host.len() <= 255

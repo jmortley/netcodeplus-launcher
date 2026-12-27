@@ -109,11 +109,11 @@ administrator helper for protected folders. Restore uses the saved backup and
 signed installation evidence.
 
 Launcher-managed voice is opt-in and activates only for an installed DLL whose
-digest is both approved by this launcher and named by the current verified
-signed manifest. Before using the player's login session, the launcher sends an
-empty HTTPS `POST /configuration` request to the Convergence ticket service
-whose base URL is carried by the signed Convergence manifest entry. It requires
-the expected Launcher OAuth client ID,
+ digest is named by the current verified signed manifest. Before using the
+ player's login session, the launcher sends an empty HTTPS `POST /configuration`
+ request to the Convergence ticket service whose base URL is carried by the
+ signed Convergence manifest entry. It requires the expected Launcher OAuth
+ client ID,
 relay-key provisioning, and a ticket lifetime of at least one hour. A timeout,
 network failure, malformed response, different client, missing relay key, or
 shorter lifetime disables managed voice and the game launches normally.
@@ -175,9 +175,9 @@ the hosts above; a later signed manifest can name another HTTPS host.
 - No analytics, usage metrics, crash reporting, or telemetry.
 - No advertising or third-party trackers.
 - No background daemon or tray agent. The separately installed game add-on can
-  run inside UT4 after the launcher closes. The currently disabled voice launch
-  path would also start a cleanup helper that may outlive the launcher until
-  the game exits; it does not renew tickets. While the launcher is open the only
+  run inside UT4 after the launcher closes. The managed voice launch path also
+  starts a cleanup helper that may outlive the launcher until the game exits;
+  it does not renew tickets. While the launcher is open the only
   recurring calls are PUG queue polling (only while you have a PUG token set)
   and, while the UT2004 tab is open, asking its servers who is playing.
 - No selling, sharing, or aggregating of your data — there is no server that

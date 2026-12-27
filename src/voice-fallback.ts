@@ -1,6 +1,6 @@
 export const VOICE_UNAVAILABLE =
   "Launcher-managed Convergence voice is unavailable for this installation or service configuration. " +
-  "The game will launch normally without voice enrollment, and the launcher will stay open to show this warning. A previously configured Convergence DLL may still connect; restore the original DLLs to prevent that.";
+  "The game will launch normally without voice enrollment, and the launcher will stay open to show this warning.";
 
 // Only the backend's pre-auth, pre-spawn marker permits retry on the normal path.
 export async function tryVerifiedVoiceLaunch<T>(

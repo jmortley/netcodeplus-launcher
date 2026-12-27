@@ -61,8 +61,17 @@ fn status_for_entry(
                 // `entry.vivox_dll_sha256` from that verified entry, so no
                 // separate, launcher-source-baked allowlist is needed here. An
                 // add-on update therefore only needs a new signed manifest
-                // entry, never a new launcher release.
-                session_mode_supported: installed,
+                // entry, never a new launcher release. Session mode also needs
+                // complete signed service and relay endpoints.
+                session_mode_supported: installed
+                    && entry
+                        .voice_service_url
+                        .as_deref()
+                        .is_some_and(crate::voice_session::service_url_valid)
+                    && crate::voice_session::relay_configuration_valid(
+                        entry.voice_relay_host.as_deref().unwrap_or_default(),
+                        entry.voice_relay_port.unwrap_or_default(),
+                    ),
             })
         }
     }
