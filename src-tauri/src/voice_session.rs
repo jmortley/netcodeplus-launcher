@@ -11,8 +11,6 @@ const TICKET_LENGTH: usize = 57;
 const TICKET_VERSION: u8 = 1;
 const KEY_LENGTH: usize = 32;
 pub(crate) const BLOB_LENGTH: usize = MAGIC.len() + 1 + TICKET_LENGTH + KEY_LENGTH;
-const CONFIGURATION_URL: &str = "https://45-66-136-15.sslip.io/configuration";
-const ENROLL_URL: &str = "https://45-66-136-15.sslip.io/enroll";
 const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
 const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
 const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -46,10 +44,29 @@ fn service_configuration_approved(response: &str) -> bool {
     })
 }
 
+fn service_endpoint(base_url: &str, path: &str) -> Result<String, String> {
+    let parsed =
+        url::Url::parse(base_url).map_err(|_| "voice service URL is invalid".to_string())?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(
+            "voice service URL must be an HTTPS origin without credentials or query parameters"
+                .into(),
+        );
+    }
+    Ok(format!("{}/{}", base_url.trim_end_matches('/'), path))
+}
+
 #[cfg(windows)]
-pub(crate) async fn service_configuration_verified() -> Result<bool, String> {
+pub(crate) async fn service_configuration_verified(base_url: &str) -> Result<bool, String> {
+    let configuration_url = service_endpoint(base_url, "configuration")?;
     let client = ncp_net::Client::credential_client().map_err(|error| error.to_string())?;
-    let request = ncp_net::post_json(&client, CONFIGURATION_URL, &[], "{}".to_string(), 4 * 1024);
+    let request = ncp_net::post_json(&client, &configuration_url, &[], "{}".to_string(), 4 * 1024);
     let response = tokio::time::timeout(CONFIGURATION_TIMEOUT, request)
         .await
         .map_err(|_| "voice service configuration request timed out".to_string())?
@@ -210,16 +227,19 @@ fn parse_enrollment(
 #[cfg(windows)]
 #[allow(dead_code)]
 pub(crate) async fn enroll(
+    base_url: &str,
     exchange_code: &str,
     account: &[u8; 16],
 ) -> Result<[u8; BLOB_LENGTH], EnrollmentError> {
     if exchange_code.is_empty() || exchange_code.len() > 256 {
         return Err(EnrollmentError::InvalidCode);
     }
+    let enroll_url =
+        service_endpoint(base_url, "enroll").map_err(|_| EnrollmentError::RequestFailed)?;
     let client =
         ncp_net::Client::credential_client().map_err(|_| EnrollmentError::ClientUnavailable)?;
     let body = serde_json::json!({"exchange_code": exchange_code}).to_string();
-    let response = ncp_net::post_json(&client, ENROLL_URL, &[], body, 16 * 1024)
+    let response = ncp_net::post_json(&client, &enroll_url, &[], body, 16 * 1024)
         .await
         .map_err(|_| EnrollmentError::RequestFailed)?;
     let now = std::time::SystemTime::now()
@@ -536,6 +556,25 @@ mod tests {
         ticket[1..17].copy_from_slice(&account);
         ticket[17..25].copy_from_slice(&expires.to_be_bytes());
         ticket
+    }
+
+    #[test]
+    fn service_endpoint_requires_an_https_url_without_credentials_or_query() {
+        assert_eq!(
+            service_endpoint("https://voice.example.test/api/", "configuration").unwrap(),
+            "https://voice.example.test/api/configuration"
+        );
+        for url in [
+            "http://voice.example.test",
+            "https://user:password@voice.example.test",
+            "https://voice.example.test?redirect=http://other.test",
+            "not a url",
+        ] {
+            assert!(
+                service_endpoint(url, "configuration").is_err(),
+                "accepted {url}"
+            );
+        }
     }
 
     #[test]

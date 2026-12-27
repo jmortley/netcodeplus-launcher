@@ -61,6 +61,7 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
         url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.3/Convergence.zip".to_string(),
         sha256: digest("37DF1CC86326FE0FC1C738062982782CD3B16E3D5D513BDF1F477DEAC921C236"),
         size_bytes: 525161,
+        voice_service_url: None,
         version_dll_sha256: digest(
             "10B61159F107A2349D0ED6EAE3E288FA01B2FD26B8283FD3CF3D85A37F5E396C",
         ),
@@ -116,20 +117,38 @@ where
 }
 
 #[cfg(windows)]
-pub(crate) async fn voice_supported(app: &tauri::AppHandle, root: &Path) -> Result<bool, String> {
-    let service_verified = crate::voice_session::service_configuration_verified().await?;
-    let result = verified_voice_manifest(
-        service_verified,
+pub(crate) async fn voice_offer(
+    app: &tauri::AppHandle,
+    root: &Path,
+) -> Result<Option<ncp_manifest::ConvergenceEntry>, String> {
+    let Some((manifest, _, _, _)) = verified_voice_manifest(
+        true,
         || crate::updates::fetch_verify(app),
         VOICE_MANIFEST_TIMEOUT,
     )
-    .await?;
-    match result {
-        Some((manifest, _, _, _)) => {
-            Ok(status_for_entry(root, manifest.convergence.as_ref())?.session_mode_supported)
-        }
-        None => Ok(false),
+    .await?
+    else {
+        return Ok(None);
+    };
+    let Some(entry) = manifest.convergence.clone() else {
+        return Ok(None);
+    };
+    let Some(service_url) = entry.voice_service_url.as_deref() else {
+        return Ok(None);
+    };
+    if !crate::voice_session::service_configuration_verified(service_url).await? {
+        return Ok(None);
     }
+    if status_for_entry(root, Some(&entry))?.session_mode_supported {
+        Ok(Some(entry))
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn voice_supported(app: &tauri::AppHandle, root: &Path) -> Result<bool, String> {
+    Ok(voice_offer(app, root).await?.is_some())
 }
 
 #[cfg(windows)]

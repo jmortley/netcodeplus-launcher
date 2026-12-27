@@ -253,6 +253,11 @@ pub struct ConvergenceEntry {
     pub sha256: Sha256Digest,
     /// Exact ZIP length in bytes.
     pub size_bytes: u64,
+    /// Base HTTPS URL for the optional voice ticket service. The launcher
+    /// appends `/configuration` and `/enroll`; absent means voice enrollment is
+    /// disabled for this offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_service_url: Option<String>,
     /// SHA-256 of the root-level `version.dll` in the ZIP.
     pub version_dll_sha256: Sha256Digest,
     /// SHA-256 of the root-level `vivoxsdk_x64.dll` in the ZIP.

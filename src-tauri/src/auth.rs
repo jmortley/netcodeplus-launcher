@@ -477,6 +477,7 @@ async fn with_voice_session_lock<T>(operation: impl std::future::Future<Output =
 #[allow(dead_code)]
 pub(crate) async fn prepare_voice_launch(
     app: &tauri::AppHandle,
+    service_url: &str,
 ) -> Result<
     (
         Ut4LaunchAuth,
@@ -484,10 +485,11 @@ pub(crate) async fn prepare_voice_launch(
     ),
     String,
 > {
-    if !crate::voice_session::service_configuration_verified().await? {
+    if !crate::voice_session::service_configuration_verified(service_url).await? {
         return Err("voice service configuration is not verified".into());
     }
-    with_voice_session_lock(async {
+    let service_url = service_url.to_string();
+    with_voice_session_lock(async move {
         let st = ncp_host::state::read(&state_path(app)?)
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
@@ -500,7 +502,7 @@ pub(crate) async fn prepare_voice_launch(
             |code| async move {
                 let account =
                     account.ok_or(crate::voice_session::EnrollmentError::AccountUnavailable)?;
-                crate::voice_session::enroll(&code, &account).await
+                crate::voice_session::enroll(&service_url, &code, &account).await
             },
         )
         .await?;

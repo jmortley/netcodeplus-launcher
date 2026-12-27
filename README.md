@@ -129,8 +129,9 @@ The whole point of the project. The trust model:
   ([`docs/UT2004-PUBLISHING.md`](docs/UT2004-PUBLISHING.md)).
 - **Your credentials stay yours.** Your password is never stored. The login
   refresh token lives in the **Windows Credential Manager** only — never in a
-  config file, never synced to OneDrive. Each launch mints a short-lived
-  exchange code for the game.
+  config file, never synced to OneDrive. Optional managed voice uses only an
+  HTTPS ticket-service URL carried by the signed Convergence manifest. Each
+  launch mints a short-lived exchange code for the game.
 - **Hardened runtime.** TLS pins bundled roots (rustls + webpki) rather than
   trusting the OS store; a strict CSP and minimal dependency surface
   (vanilla TypeScript front end); the Rust workspace denies `unsafe` code with

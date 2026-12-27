@@ -46,6 +46,7 @@ fn entry(root: &Path, approved_versions: Vec<Sha256Digest>) -> ConvergenceEntry 
         url: "https://example.invalid/convergence.zip".into(),
         sha256: digest(&archive),
         size_bytes: archive.len() as u64,
+        voice_service_url: None,
         version_dll_sha256: digest(version),
         vivox_dll_sha256: digest(vivox),
         approved_original_vivox_sha256: vec![digest(b"factory vivox")],

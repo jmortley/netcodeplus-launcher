@@ -27,14 +27,14 @@ pub async fn launch_game_with_voice(
         ncp_host::default_mod_paks_dir().ok_or("mod directory unavailable")?,
     )
     .ok_or("not a UT4 install")?;
-    if !crate::convergence::voice_supported(&app, &install.root)
+    let voice_offer = crate::convergence::voice_offer(&app, &install.root)
         .await
         .map_err(|_| "VOICE_UNSUPPORTED: signed voice status could not be verified")?
-    {
-        return Err(
-            "VOICE_UNSUPPORTED: isolated voice is not approved for this installation".into(),
-        );
-    }
+        .ok_or("VOICE_UNSUPPORTED: isolated voice is not approved for this installation")?;
+    let service_url = voice_offer
+        .voice_service_url
+        .as_deref()
+        .ok_or("VOICE_UNSUPPORTED: signed voice offer has no service URL")?;
     let path = crate::commands::shadow_gate(&install.executable)?;
     let mask = affinity_mask_hex
         .as_deref()
@@ -53,7 +53,7 @@ pub async fn launch_game_with_voice(
     let mut auth_env = None;
     let mut warning = None;
     let (auth, credentials) = if crate::auth::ut4_auth_status(app.clone())?.logged_in {
-        match crate::auth::prepare_voice_launch(&app).await {
+        match crate::auth::prepare_voice_launch(&app, service_url).await {
             Ok((auth, credentials)) => (Some(auth), credentials),
             Err(_) => {
                 warning = Some(

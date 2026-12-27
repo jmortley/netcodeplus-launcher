@@ -2883,6 +2883,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "url",
  "windows-sys 0.59.0",
  "x11rb",
  "zip",

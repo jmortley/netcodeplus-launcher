@@ -87,6 +87,7 @@ minisign-verify = { workspace = true }
 chrono = { workspace = true }
 semver = { workspace = true }
 dirs = { workspace = true }
+url = { workspace = true }
 
 # Test-only: sign throwaway UT99 manifests and give them a scratch state file
 # (src/ut99.rs tests). Versions come from the workspace table.
