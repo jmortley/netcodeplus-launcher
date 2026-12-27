@@ -91,7 +91,33 @@ pub async fn convergence_status(
     root: String,
 ) -> Result<ConvergenceStatus, String> {
     let (manifest, _, _, _) = crate::updates::fetch_verify(&app).await?;
-    status_for_entry(Path::new(&root), manifest.convergence.as_ref())
+    #[cfg(debug_assertions)]
+    let preview = dev_preview_entry();
+    #[cfg(debug_assertions)]
+    let entry = preview.clone().or(manifest.convergence);
+    #[cfg(not(debug_assertions))]
+    let entry = manifest.convergence;
+    let result = status_for_entry(Path::new(&root), entry.as_ref());
+    #[cfg(debug_assertions)]
+    if preview.is_some() {
+        return match result {
+            Ok(mut status) => {
+                status.preview = true;
+                Ok(status)
+            }
+            Err(error) => {
+                eprintln!("[convergence_status] preview state unavailable: {error}");
+                Ok(ConvergenceStatus {
+                    offered: true,
+                    version: entry.as_ref().map(|offer| offer.version.clone()),
+                    installed: Some(false),
+                    preview: true,
+                    session_mode_supported: false,
+                })
+            }
+        };
+    }
+    result
 }
 
 #[cfg(any(windows, test))]
