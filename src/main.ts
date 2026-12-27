@@ -8168,9 +8168,9 @@ document.getElementById("topbar-play")?.addEventListener("click", () => {
   if (chosenTopbarGame() === "ut2004") return void playUt2004();
   playUt4();
 });
-// Top-bar Sign In: open UT4's page and focus the account form (where sign-in lives).
+// Top-bar Sign In: open Home and focus the account form in the dashboard.
 document.getElementById("topbar-signin")?.addEventListener("click", () => {
-  switchView("ut4");
+  switchView("home");
   const userEl = document.getElementById("ut4-user") as HTMLInputElement | null;
   userEl?.scrollIntoView({ block: "center" });
   userEl?.focus();
