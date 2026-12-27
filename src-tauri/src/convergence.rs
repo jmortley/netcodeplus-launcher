@@ -61,7 +61,7 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
         url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.3/Convergence.zip".to_string(),
         sha256: digest("37DF1CC86326FE0FC1C738062982782CD3B16E3D5D513BDF1F477DEAC921C236"),
         size_bytes: 525161,
-        voice_service_url: None,
+        voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
         version_dll_sha256: digest(
             "10B61159F107A2349D0ED6EAE3E288FA01B2FD26B8283FD3CF3D85A37F5E396C",
         ),
