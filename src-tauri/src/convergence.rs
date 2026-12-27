@@ -83,6 +83,8 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
         sha256: digest("37DF1CC86326FE0FC1C738062982782CD3B16E3D5D513BDF1F477DEAC921C236"),
         size_bytes: 525161,
         voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
+        voice_relay_host: Some("45.66.136.15".to_string()),
+        voice_relay_port: Some(52020),
         version_dll_sha256: digest(
             "10B61159F107A2349D0ED6EAE3E288FA01B2FD26B8283FD3CF3D85A37F5E396C",
         ),
@@ -181,7 +183,12 @@ pub(crate) async fn voice_offer(
     let Some(entry) = manifest.convergence.clone() else {
         return Ok(None);
     };
-    if entry.voice_service_url.is_none() {
+    if entry.voice_service_url.is_none()
+        || !crate::voice_session::relay_configuration_valid(
+            entry.voice_relay_host.as_deref().unwrap_or_default(),
+            entry.voice_relay_port.unwrap_or_default(),
+        )
+    {
         return Ok(None);
     }
     if status_for_entry(root, Some(&entry))?.session_mode_supported {

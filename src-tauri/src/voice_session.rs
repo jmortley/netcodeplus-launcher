@@ -56,6 +56,16 @@ fn service_endpoint(base_url: &str, path: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
+pub(crate) fn relay_configuration_valid(host: &str, port: u16) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && port != 0
+}
+
+#[cfg(windows)]
 pub(crate) async fn service_configuration_verified(base_url: &str) -> Result<bool, String> {
     let configuration_url = service_endpoint(base_url, "configuration")?;
     let client = ncp_net::Client::credential_client().map_err(|error| error.to_string())?;

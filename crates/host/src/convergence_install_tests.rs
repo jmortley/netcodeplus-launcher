@@ -48,6 +48,8 @@ fn fixture() -> &'static SignedFixture {
             sha256: sha(&archive),
             size_bytes: archive.len() as u64,
             voice_service_url: None,
+        voice_relay_host: None,
+        voice_relay_port: None,
             version_dll_sha256: sha(NEW_VERSION),
             vivox_dll_sha256: sha(NEW_VIVOX),
             approved_original_vivox_sha256: vec![sha(FACTORY)],

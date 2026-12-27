@@ -35,6 +35,14 @@ pub async fn launch_game_with_voice(
         .voice_service_url
         .as_deref()
         .ok_or("VOICE_UNSUPPORTED: signed voice offer has no service URL")?;
+    let relay_host = voice_offer
+        .voice_relay_host
+        .as_deref()
+        .ok_or("VOICE_UNSUPPORTED: signed voice offer has no relay host")?;
+    let relay_port = voice_offer
+        .voice_relay_port
+        .filter(|port| *port != 0)
+        .ok_or("VOICE_UNSUPPORTED: signed voice offer has no relay port")?;
     let configured = crate::voice_session::service_configuration_verified(service_url)
         .await
         .map_err(|_| "VOICE_UNSUPPORTED: voice service configuration could not be verified")?;
@@ -110,7 +118,11 @@ pub async fn launch_game_with_voice(
     command
         .args(&args)
         .current_dir(install.executable.parent().unwrap_or(&install.root));
-    configure_voice_environment(&mut command, lease.as_ref().map(|lease| lease.path()));
+    configure_voice_environment(
+        &mut command,
+        lease.as_ref().map(|lease| lease.path()),
+        Some((relay_host, relay_port)),
+    );
     if let Some(path) = path {
         command.env("PATH", path);
     }
@@ -197,14 +209,22 @@ fn create_session_file(
         .map_err(|e| safe_file_error(e.stage, &e.source))
 }
 
-fn configure_voice_environment(command: &mut Command, session: Option<&Path>) {
+fn configure_voice_environment(
+    command: &mut Command,
+    session: Option<&Path>,
+    relay: Option<(&str, u16)>,
+) {
     command
         .env_remove("NCP_CONVERGENCE_MODE")
-        .env_remove("NCP_CONVERGENCE_SESSION_FILE");
-    if let Some(path) = session {
+        .env_remove("NCP_CONVERGENCE_SESSION_FILE")
+        .env_remove("VIVOX_RELAY_HOST")
+        .env_remove("VIVOX_RELAY_PORT");
+    if let (Some(path), Some((host, port))) = (session, relay) {
         command
             .env("NCP_CONVERGENCE_MODE", "session")
-            .env("NCP_CONVERGENCE_SESSION_FILE", path);
+            .env("NCP_CONVERGENCE_SESSION_FILE", path)
+            .env("VIVOX_RELAY_HOST", host)
+            .env("VIVOX_RELAY_PORT", port.to_string());
     } else {
         command.env("NCP_CONVERGENCE_MODE", "disabled");
     }
@@ -242,11 +262,18 @@ mod tests {
         assert_eq!(std::env::var("NCP_CONVERGENCE_MODE").unwrap(), expected);
         if expected == "disabled" {
             assert!(std::env::var_os("NCP_CONVERGENCE_SESSION_FILE").is_none());
+            assert!(std::env::var_os("VIVOX_RELAY_HOST").is_none());
+            assert!(std::env::var_os("VIVOX_RELAY_PORT").is_none());
         } else {
             assert_eq!(
                 std::env::var_os("NCP_CONVERGENCE_SESSION_FILE"),
                 std::env::var_os("NCP_TEST_VOICE_PATH")
             );
+            assert_eq!(
+                std::env::var("VIVOX_RELAY_HOST").unwrap(),
+                "relay.example.test"
+            );
+            assert_eq!(std::env::var("VIVOX_RELAY_PORT").unwrap(), "52020");
         }
     }
 
@@ -272,7 +299,7 @@ mod tests {
                     },
                 )
                 .env("NCP_TEST_VOICE_PATH", &path);
-            configure_voice_environment(&mut child, session);
+            configure_voice_environment(&mut child, session, Some(("relay.example.test", 52020)));
             assert!(child.status().unwrap().success());
         }
     }

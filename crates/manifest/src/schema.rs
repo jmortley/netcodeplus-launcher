@@ -258,6 +258,14 @@ pub struct ConvergenceEntry {
     /// disabled for this offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_service_url: Option<String>,
+    /// Signed relay hostname handed to the DLL for the managed voice session.
+    /// Absent means this offer cannot launch managed voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_relay_host: Option<String>,
+    /// Signed relay TCP port handed to the DLL for the managed voice session.
+    /// Absent means this offer cannot launch managed voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_relay_port: Option<u16>,
     /// SHA-256 of the root-level `version.dll` in the ZIP.
     pub version_dll_sha256: Sha256Digest,
     /// SHA-256 of the root-level `vivoxsdk_x64.dll` in the ZIP.
