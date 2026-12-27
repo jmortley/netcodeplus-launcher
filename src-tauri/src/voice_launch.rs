@@ -35,6 +35,12 @@ pub async fn launch_game_with_voice(
         .voice_service_url
         .as_deref()
         .ok_or("VOICE_UNSUPPORTED: signed voice offer has no service URL")?;
+    let configured = crate::voice_session::service_configuration_verified(service_url)
+        .await
+        .map_err(|_| "VOICE_UNSUPPORTED: voice service configuration could not be verified")?;
+    if !configured {
+        return Err("VOICE_UNSUPPORTED: voice service configuration is not approved".into());
+    }
     let path = crate::commands::shadow_gate(&install.executable)?;
     let mask = affinity_mask_hex
         .as_deref()

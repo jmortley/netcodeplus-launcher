@@ -2765,7 +2765,13 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
   } catch (err) {
     if (handleReloginError(err, null)) return;
     if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
-    status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
+    const msg = String(err);
+    if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
+      status.innerHTML = `<span class="warn">Launch failed: Windows says the game needs administrator. It's likely set to "Run as administrator" — use the notice above to clear that flag (recommended), or launch as admin.</span>`;
+      void renderAdminWarning();
+    } else {
+      status.innerHTML = `<span class="warn">Launch failed: ${escape(msg)}</span>`;
+    }
     return;
   }
   const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);

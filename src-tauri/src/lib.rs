@@ -529,8 +529,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
-            if matches!(_event, tauri::RunEvent::Exit) {
-                #[cfg(feature = "ut99")]
+            #[cfg(feature = "ut99")]
+            if let tauri::RunEvent::Exit = _event {
                 ut99::content::cancel();
             }
         });

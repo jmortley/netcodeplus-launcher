@@ -118,7 +118,6 @@ impl EnrollmentError {
 /// Mint and redeem the enrollment code before minting the game's distinct code.
 /// Enrollment failure is deliberately nonfatal; the game code is still minted.
 #[cfg(any(windows, test))]
-#[allow(dead_code)]
 pub(crate) async fn prepare_codes<M, MF, E, EF, T>(
     access_token: &str,
     mint: M,

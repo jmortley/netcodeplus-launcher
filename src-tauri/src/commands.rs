@@ -574,8 +574,8 @@ pub fn set_launch_dx12(app: tauri::AppHandle, enabled: bool) -> Result<(), Strin
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
-/// Persist the legacy Convergence voice preference. Voice enrollment is
-/// currently unavailable; an enabled preference triggers a launch warning.
+/// Persist the Convergence voice preference. An enabled preference requests
+/// managed voice on future launches when the signed offer and service allow it.
 #[tauri::command]
 pub fn set_convergence_voice_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     let path = state_path(&app)?;

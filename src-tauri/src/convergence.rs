@@ -181,10 +181,7 @@ pub(crate) async fn voice_offer(
     let Some(entry) = manifest.convergence.clone() else {
         return Ok(None);
     };
-    let Some(service_url) = entry.voice_service_url.as_deref() else {
-        return Ok(None);
-    };
-    if !crate::voice_session::service_configuration_verified(service_url).await? {
+    if entry.voice_service_url.is_none() {
         return Ok(None);
     }
     if status_for_entry(root, Some(&entry))?.session_mode_supported {

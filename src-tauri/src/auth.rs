@@ -43,25 +43,11 @@ const RESP_MAX: u64 = 64 * 1024;
 /// (expired/revoked), so the user must sign in with their password again.
 const RELOGIN: &str = "RELOGIN_REQUIRED";
 
-// Voice enrollment is opt-in and uses its own short-lived credential lock.
-#[cfg(windows)]
-static VOICE_SESSION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Serialises every use of the stored refresh token.
+static SESSION_LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
-#[cfg(windows)]
-async fn lock_voice_session() -> tokio::sync::MutexGuard<'static, ()> {
-    VOICE_SESSION_LOCK.lock().await
-}
-
-#[cfg(windows)]
-const VOICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
-#[cfg(windows)]
-fn voice_session_client() -> Result<ncp_net::Client, ncp_net::NetError> {
-    ncp_net::Client::with_config(ncp_net::ClientConfig {
-        request_timeout: VOICE_REQUEST_TIMEOUT,
-        ..ncp_net::ClientConfig::default()
-    })
-}
+/// Longest a token request may take while [`SESSION_LOCK`] is held.
+const TOKEN_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Subset of the OAuth token response we consume. Unknown fields are ignored.
 #[derive(serde::Deserialize)]
@@ -149,13 +135,58 @@ fn clear_refresh() {
 
 /// POST a form to the token endpoint with the Launcher client's Basic auth.
 async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> {
-    let client = ncp_net::Client::new()?;
+    let client = ncp_net::Client::with_config(ncp_net::ClientConfig {
+        request_timeout: TOKEN_REQUEST_TIMEOUT,
+        ..ncp_net::ClientConfig::default()
+    })?;
     ncp_net::post_form(
         &client,
         TOKEN_URL,
         &[("authorization", LAUNCHER_BASIC)],
         form,
         RESP_MAX,
+    )
+    .await
+}
+
+async fn rotate_refresh<Post, PostFuture>(
+    load: impl FnOnce() -> Result<Option<String>, String>,
+    post: Post,
+    store: impl FnOnce(&str) -> Result<(), String>,
+    clear: impl FnOnce(),
+) -> Result<TokenResponse, String>
+where
+    Post: FnOnce(String) -> PostFuture,
+    PostFuture: std::future::Future<Output = Result<String, ncp_net::NetError>>,
+{
+    let refresh = load()?.ok_or_else(|| RELOGIN.to_string())?;
+    let body = post(refresh).await.map_err(|e| match e {
+        ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
+            clear();
+            RELOGIN.to_string()
+        }
+        other => other.to_string(),
+    })?;
+    let tok: TokenResponse =
+        serde_json::from_str(&body).map_err(|e| format!("bad token response: {e}"))?;
+    if tok.access_token.is_empty() {
+        return Err(RELOGIN.to_string());
+    }
+    if !tok.refresh_token.is_empty() {
+        let _ = store(&tok.refresh_token);
+    }
+    Ok(tok)
+}
+
+async fn refresh_session() -> Result<TokenResponse, String> {
+    let _session = SESSION_LOCK.lock().await;
+    rotate_refresh(
+        load_refresh,
+        |refresh| async move {
+            post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await
+        },
+        store_refresh,
+        clear_refresh,
     )
     .await
 }
@@ -205,10 +236,13 @@ pub async fn ut4_login(
         return Err("Enter your UT4 username and password.".into());
     }
 
+    // A refresh still in flight must finish before this sign-in replaces the
+    // stored token.
+    let _session = SESSION_LOCK.lock().await;
+
     // Was a session already active? Captured before `store_refresh` overwrites
     // the keyring, so we can warn below about replacing a *different* account.
     let was_logged_in = load_refresh().unwrap_or(None).is_some();
-
     let body = post_token(&[
         ("grant_type", "password"),
         ("username", &username),
@@ -294,7 +328,8 @@ pub fn ut4_auth_status(app: tauri::AppHandle) -> Result<Ut4Auth, String> {
 
 /// Sign out: delete the stored refresh token and clear the cached account info.
 #[tauri::command]
-pub fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
+    let _session = SESSION_LOCK.lock().await;
     clear_refresh();
     let path = state_path(&app)?;
     let mut st = ncp_host::state::read(&path)
@@ -315,34 +350,7 @@ pub fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
 /// for the password and calls [`ut4_login`] before retrying the launch.
 #[tauri::command]
 pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, String> {
-    let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
-
-    let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
-        .await
-        .map_err(|e| match e {
-            ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
-                // The server REJECTED this refresh token, so it is dead rather than
-                // merely absent. Drop it now: `ut4_auth_status` derives `logged_in`
-                // from token presence alone, so leaving it on file keeps the Home
-                // card reporting "signed in as X" while every token-backed action
-                // fails, and the next status poll overwrites any local correction.
-                clear_refresh();
-                RELOGIN.to_string()
-            }
-            other => other.to_string(),
-        })?;
-
-    let tok: TokenResponse =
-        serde_json::from_str(&body).map_err(|e| format!("bad token response: {e}"))?;
-    if tok.access_token.is_empty() {
-        return Err(RELOGIN.to_string());
-    }
-    // Rotate the stored refresh token (best-effort — a stale one just forces a
-    // re-login next time).
-    if !tok.refresh_token.is_empty() {
-        let _ = store_refresh(&tok.refresh_token);
-    }
-
+    let tok = refresh_session().await?;
     let exchange_code = mint_exchange(&tok.access_token).await?;
 
     let st = ncp_host::state::read(&state_path(&app)?)
@@ -359,62 +367,8 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
     })
 }
 
-#[cfg(any(windows, test))]
-fn persist_voice_refresh(
-    token: &str,
-    store: impl FnOnce(&str) -> Result<(), String>,
-) -> Result<(), String> {
-    if !token.is_empty() {
-        store(token)
-            .map_err(|_| "Could not save the refreshed UT4 session; sign in again.".to_string())?;
-    }
-    Ok(())
-}
-
+/// Opt-in-only preparation.
 #[cfg(windows)]
-async fn voice_refresh_access() -> Result<String, String> {
-    let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
-    let client = voice_session_client().map_err(|error| error.to_string())?;
-    let body = ncp_net::post_form(
-        &client,
-        TOKEN_URL,
-        &[("authorization", LAUNCHER_BASIC)],
-        &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
-        RESP_MAX,
-    )
-    .await
-    .map_err(|e| match e {
-        ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
-            clear_refresh();
-            RELOGIN.to_string()
-        }
-        other => other.to_string(),
-    })?;
-    let tok: TokenResponse =
-        serde_json::from_str(&body).map_err(|e| format!("bad token response: {e}"))?;
-    if tok.access_token.is_empty() {
-        return Err(RELOGIN.to_string());
-    }
-    persist_voice_refresh(&tok.refresh_token, store_refresh)?;
-    let access_token = tok.access_token;
-    drop(tok.refresh_token);
-    drop(refresh);
-    drop(body);
-    Ok(access_token)
-}
-
-#[cfg(windows)]
-async fn with_voice_session_lock<T>(operation: impl std::future::Future<Output = T>) -> T {
-    let _session = lock_voice_session().await;
-    operation.await
-}
-
-/// Opt-in-only preparation. Unlike the public command, this consumes the access
-/// token for enrollment before minting the game's exchange code. The returned
-/// data does not contain a refresh token. Caller must also verify the installed
-/// DLL against a signed offer before invoking this helper.
-#[cfg(windows)]
-#[allow(dead_code)]
 pub(crate) async fn prepare_voice_launch(
     app: &tauri::AppHandle,
     service_url: &str,
@@ -425,54 +379,26 @@ pub(crate) async fn prepare_voice_launch(
     ),
     String,
 > {
-    if !crate::voice_session::service_configuration_verified(service_url).await? {
-        return Err("voice service configuration is not verified".into());
-    }
-    let service_url = service_url.to_string();
-    with_voice_session_lock(async move {
-        let st = ncp_host::state::read(&state_path(app)?)
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default();
-        let username = st.ut4_username.ok_or_else(|| RELOGIN.to_string())?;
-        let account_id = st.ut4_account_id.unwrap_or_default();
-        let account = crate::voice_session::decode_hex::<16>(&account_id);
-        let (exchange_code, credentials) = crate::voice_session::prepare_with_refresh(
-            voice_refresh_access,
-            |access| async move {
-                let client = voice_session_client().map_err(|error| error.to_string())?;
-                let bearer = format!("Bearer {access}");
-                let body = ncp_net::fetch_text_with_headers(
-                    &client,
-                    EXCHANGE_URL,
-                    &[("authorization", &bearer)],
-                    RESP_MAX,
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-                let response: ExchangeResponse = serde_json::from_str(&body)
-                    .map_err(|error| format!("bad exchange response: {error}"))?;
-                if response.code.is_empty() {
-                    return Err("master server returned no exchange code".into());
-                }
-                Ok(response.code)
-            },
-            |code| async move {
-                let account =
-                    account.ok_or(crate::voice_session::EnrollmentError::AccountUnavailable)?;
-                crate::voice_session::enroll(&service_url, &code, &account).await
-            },
-        )
-        .await?;
-        Ok((
-            Ut4LaunchAuth {
-                username,
-                exchange_code,
-                account_id,
-            },
-            credentials,
-        ))
-    })
-    .await
+    let tok = refresh_session().await?;
+    let st = ncp_host::state::read(&state_path(app)?)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let username = st.ut4_username.ok_or_else(|| RELOGIN.to_string())?;
+    let account_id = st.ut4_account_id.unwrap_or_default();
+    let account = crate::voice_session::decode_hex::<16>(&account_id);
+    let exchange_code = mint_exchange(&tok.access_token).await?;
+    let credentials = match account {
+        Some(account) => crate::voice_session::enroll(service_url, &exchange_code, &account).await,
+        None => Err(crate::voice_session::EnrollmentError::AccountUnavailable),
+    };
+    Ok((
+        Ut4LaunchAuth {
+            username,
+            exchange_code,
+            account_id,
+        },
+        credentials,
+    ))
 }
 
 /// Whether the NetcodePlus build installed at `root` accepts the exchange code
@@ -536,29 +462,7 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
         return Ok(Vec::new());
     }
 
-    let refresh = load_refresh()?.ok_or_else(|| RELOGIN.to_string())?;
-    let body = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])
-        .await
-        .map_err(|e| match e {
-            ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
-                // The server REJECTED this refresh token, so it is dead rather than
-                // merely absent. Drop it now: `ut4_auth_status` derives `logged_in`
-                // from token presence alone, so leaving it on file keeps the Home
-                // card reporting "signed in as X" while every token-backed action
-                // fails, and the next status poll overwrites any local correction.
-                clear_refresh();
-                RELOGIN.to_string()
-            }
-            other => other.to_string(),
-        })?;
-    let tok: TokenResponse =
-        serde_json::from_str(&body).map_err(|e| format!("bad token response: {e}"))?;
-    if tok.access_token.is_empty() {
-        return Err(RELOGIN.to_string());
-    }
-    if !tok.refresh_token.is_empty() {
-        let _ = store_refresh(&tok.refresh_token);
-    }
+    let tok = refresh_session().await?;
 
     let mut url = String::from(ACCOUNT_URL);
     for (i, id) in safe_ids.iter().enumerate() {
@@ -587,26 +491,4 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
             name: a.display_name,
         })
         .collect())
-}
-
-#[cfg(test)]
-mod voice_refresh_tests {
-    use super::persist_voice_refresh;
-    #[test]
-    fn failed_refresh_store_is_reported_without_secret() {
-        let result = persist_voice_refresh("synthetic-secret", |_| {
-            Err("sensitive backend details".into())
-        });
-        let error = result.unwrap_err();
-        assert!(error.contains("Could not save"));
-        assert!(!error.contains("synthetic-secret"));
-        assert!(!error.contains("sensitive backend details"));
-        let mut called = false;
-        persist_voice_refresh("", |_| {
-            called = true;
-            Ok(())
-        })
-        .unwrap();
-        assert!(!called);
-    }
 }
