@@ -15,7 +15,7 @@ pub(crate) const BLOB_LENGTH: usize = MAGIC.len() + 1 + TICKET_LENGTH + KEY_LENG
 const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
 #[cfg(any(windows, test))]
 const MIN_TICKET_TTL_SECONDS: u64 = 60 * 60;
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 const CONFIGURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 // Fail closed until the maintainer builds the DLLs from source and inserts the
@@ -81,17 +81,18 @@ pub(crate) async fn service_configuration_verified(base_url: &str) -> Result<boo
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnrollmentError {
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     SignedOut,
     CodeMint,
+    #[cfg(windows)]
     AccountUnavailable,
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     InvalidCode,
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     ClientUnavailable,
     RequestFailed,
     TimedOut,
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     InvalidClock,
     InvalidResponse,
     InvalidTicket,
@@ -103,17 +104,18 @@ pub(crate) enum EnrollmentError {
 impl EnrollmentError {
     pub(crate) fn warning(self) -> String {
         let reason = match self {
-            #[cfg(any(windows, test))]
+            #[cfg(windows)]
             Self::SignedOut => "sign in to enroll",
             Self::CodeMint => "could not obtain an enrollment code",
+            #[cfg(windows)]
             Self::AccountUnavailable => "account ID unavailable or invalid",
-            #[cfg(any(windows, test))]
+            #[cfg(windows)]
             Self::InvalidCode => "invalid enrollment code",
-            #[cfg(any(windows, test))]
+            #[cfg(windows)]
             Self::ClientUnavailable => "enrollment client unavailable",
             Self::RequestFailed => "enrollment request failed",
             Self::TimedOut => "enrollment timed out",
-            #[cfg(any(windows, test))]
+            #[cfg(windows)]
             Self::InvalidClock => "system clock is invalid",
             Self::InvalidResponse => "invalid enrollment response",
             Self::InvalidTicket => "invalid enrollment ticket",
@@ -206,6 +208,7 @@ struct EnrollmentResponse {
     relay_key: String,
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn decode_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     if text.len() != N * 2 || !text.is_ascii() {
         return None;
