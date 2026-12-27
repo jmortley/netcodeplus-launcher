@@ -174,6 +174,7 @@ interface ConvergenceStatus {
   offered: boolean;
   version: string | null;
   installed: boolean | null;
+  restorable: boolean;
   preview: boolean;
   session_mode_supported: boolean;
 }
@@ -6081,23 +6082,29 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
     section.innerHTML = "";
     return;
   }
-  if (!status.offered) {
+  if (!status.offered && !status.restorable) {
     section.innerHTML = "";
     return;
   }
   const version = status.version ? ` ${escape(status.version)}` : "";
   if (!status.installed) {
+    const stale = status.restorable;
     section.innerHTML = `
       <div class="game-install">
-        <div><strong>Convergence: voice and game enhancements${version}</strong> — optional community voice chat and an in-game speaking overlay with player names and team colors.</div>
+        <div><strong>Convergence: voice and game enhancements${version}</strong> — ${stale ? "an existing installation needs to be restored before this offer can be installed." : "optional community voice chat and an in-game speaking overlay with player names and team colors."}</div>
         <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
-        <div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>
-        <div class="game-install-actions"><button id="convergence-install" type="button">Download &amp; install</button></div>
+        ${stale ? '<div class="warn">The installed Convergence version no longer matches the current signed offer. Restore the previous DLLs first; after that, this card will offer the current version.</div>' : '<div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>'}
+        <div class="game-install-actions">${!stale && status.offered ? '<button id="convergence-install" type="button">Download &amp; install</button>' : ""}${stale ? '<button id="convergence-uninstall" type="button" class="link-btn">Restore previous DLLs</button>' : ""}</div>
+        ${stale ? `<label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${state.convergenceVoice ? " checked" : ""} /> Request Convergence voice (currently unavailable)</label>` : ""}
         <div id="convergence-status" class="launch-status"></div>
       </div>`;
     document
       .getElementById("convergence-install")
       ?.addEventListener("click", () => void doConvergenceInstall(root));
+    document
+      .getElementById("convergence-uninstall")
+      ?.addEventListener("click", () => void doConvergenceUninstall(root));
+    wireConvergenceVoiceToggle(status);
     return;
   }
   section.innerHTML = `
@@ -6114,6 +6121,10 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
   document
     .getElementById("convergence-uninstall")
     ?.addEventListener("click", () => void doConvergenceUninstall(root));
+  wireConvergenceVoiceToggle(status);
+}
+
+function wireConvergenceVoiceToggle(status: ConvergenceStatus): void {
   const toggle = document.getElementById("convergence-voice-enabled") as HTMLInputElement | null;
   toggle?.addEventListener("change", async () => {
     const enabled = toggle.checked;
@@ -6124,7 +6135,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       state.convergenceVoice = enabled;
       if (message)
         message.innerHTML = enabled
-          ? `<span class="src">Voice requested for future game launches.</span>`
+          ? `<span class="src">${status.session_mode_supported ? "Voice requested for future game launches." : "Voice remains unavailable until a compatible signed offer is installed."}</span>`
           : `<span class="src">Convergence voice disabled; launches use the normal path.</span>`;
     } catch (err) {
       toggle.checked = state.convergenceVoice;

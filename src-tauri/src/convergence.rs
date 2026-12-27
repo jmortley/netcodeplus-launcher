@@ -5,13 +5,14 @@ use std::path::Path;
 #[cfg(debug_assertions)]
 use std::path::PathBuf;
 
-/// The current signed offer and managed install state. When no offer is
-/// published, installation state is unknown rather than presumed absent.
+/// The current signed offer and managed install state. Historical evidence is
+/// tracked separately so a withdrawn or changed offer cannot hide restore controls.
 #[derive(Serialize)]
 pub struct ConvergenceStatus {
     offered: bool,
     version: Option<String>,
     installed: Option<bool>,
+    restorable: bool,
     preview: bool,
     session_mode_supported: bool,
 }
@@ -20,26 +21,41 @@ fn status_for_entry(
     root: &Path,
     entry: Option<&ncp_manifest::ConvergenceEntry>,
 ) -> Result<ConvergenceStatus, String> {
+    let trust = crate::trust_root::trust_root();
+    let restorable = match ncp_host::convergence_install::restorable_with_evidence(root, &trust) {
+        Ok(restorable) => restorable,
+        Err(error) if entry.is_none() => {
+            eprintln!("[convergence_status] restore state unavailable without an offer: {error}");
+            false
+        }
+        Err(error) => return Err(error.to_string()),
+    };
     match entry {
         None => Ok(ConvergenceStatus {
             offered: false,
             version: None,
-            installed: None,
+            installed: restorable.then_some(false),
+            restorable,
             preview: false,
             session_mode_supported: false,
         }),
         Some(entry) => {
-            let installed = ncp_host::convergence_install::installed_current_with_evidence(
-                root,
-                entry,
-                &crate::trust_root::trust_root(),
-            )
-            .map_err(|error| error.to_string())?;
+            let installed = match ncp_host::convergence_install::installed_current_with_evidence(
+                root, entry, &trust,
+            ) {
+                Ok(installed) => installed,
+                Err(error) if restorable => {
+                    eprintln!("[convergence_status] current offer differs from installed evidence: {error}");
+                    false
+                }
+                Err(error) => return Err(error.to_string()),
+            };
             Ok(ConvergenceStatus {
                 offered: true,
                 preview: false,
                 version: Some(entry.version.clone()),
                 installed: Some(installed),
+                restorable,
                 session_mode_supported: installed
                     && crate::voice_session::supports_session_mode(&entry.vivox_dll_sha256),
             })
@@ -82,9 +98,9 @@ pub(crate) fn dev_preview_entry() -> Option<ncp_manifest::ConvergenceEntry> {
     (std::env::var("NCP_DEV_CONVERGENCE").as_deref() == Ok("1")).then(local_preview_entry)
 }
 
-/// Check a selected game against the current verified Convergence offer.
-/// A changed manifest or inconsistent local state is reported as an error,
-/// not as a valid installation. This command does not change game files.
+/// Check a selected game against the current verified Convergence offer and
+/// historical restore evidence. A changed offer is reported as a stale install,
+/// not as a valid current installation. This command does not change game files.
 #[tauri::command]
 pub async fn convergence_status(
     app: tauri::AppHandle,
@@ -111,6 +127,7 @@ pub async fn convergence_status(
                     offered: true,
                     version: entry.as_ref().map(|offer| offer.version.clone()),
                     installed: Some(false),
+                    restorable: false,
                     preview: true,
                     session_mode_supported: false,
                 })
@@ -771,6 +788,7 @@ mod status_tests {
         assert!(!status.offered);
         assert!(status.version.is_none());
         assert!(status.installed.is_none());
+        assert!(!status.restorable);
         assert!(!status.preview);
         assert!(!status.session_mode_supported);
     }
