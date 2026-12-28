@@ -10598,7 +10598,9 @@ mod switch_backup_tests {
         else {
             panic!("a backup");
         };
-        assert_ne!(last.backup, fresh.backup, "not used");
+        // A backup of its own, on disk. Its id can equal the deleted one's: ids
+        // are to the second, and a deleted backup's id is free again.
+        assert!(ids(&root).contains(&last.backup), "not used");
     }
 
     /// PG's list changed before the switch: the build wasn't switched, and
