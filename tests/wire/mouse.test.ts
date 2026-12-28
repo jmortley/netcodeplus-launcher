@@ -2,18 +2,23 @@
 // backend can't hold goes as none; where it is needed, the tab refuses.
 // The field of view box and mode: what the box shows from the reading the
 // backend sends (mouse-status.json, written by its tests_wire test), and
-// what a switch of mode sends.
+// what a switch of mode sends. What Match UT2004 sends (mouse-ut2004.json,
+// read by the backend's tests_wire as the commands read it).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  applyCall,
+  COMMANDS,
   dpiOf,
   fovBox,
   mouseRequest,
   nowChanged,
   previewWanted,
+  WAYS,
+  wayForKey,
   type FovReading,
   type MouseBoxes,
   type Ut99MouseBasis,
@@ -27,6 +32,9 @@ const boxes = (b: Partial<MouseBoxes>): MouseBoxes => ({
   gameSens: "3",
   ut4Sensitivity: "",
   ut4Fov: "",
+  ut2004Sensitivity: "",
+  ut2004Fov: "",
+  ut2004Speed: "2",
   fov: "100",
   turnSpeed: "1",
   lookSpeed: "1",
@@ -55,6 +63,38 @@ test("the game's sensitivity and Match UT4 send no DPI for one too big", () => {
   const ut4 = mouseRequest("ut4", boxes({ dpi: tooBig, ut4Sensitivity: "1", ut4Fov: "100" }), basis);
   assert.equal(typeof ut4, "object", String(ut4));
   if (typeof ut4 !== "string") assert.equal(ut4.args.dpi, null);
+});
+
+const ut2004 = JSON.parse(readFileSync("tests/wire/mouse-ut2004.json", "utf8")) as {
+  basis: Ut99MouseBasis;
+  cases: { name: string; boxes: MouseBoxes; preview: unknown; apply: unknown }[];
+};
+
+test("Match UT2004 previews and applies the three UT2004 boxes, the shared boxes only when typed", () => {
+  for (const c of ut2004.cases) {
+    assert.equal(previewWanted("ut2004", c.boxes), true, c.name);
+    const req = mouseRequest("ut2004", c.boxes, ut2004.basis);
+    assert.equal(typeof req, "object", `${c.name}: ${String(req)}`);
+    if (typeof req === "string") continue;
+    assert.deepEqual({ command: COMMANDS[req.command].preview, args: req.args }, c.preview, c.name);
+    assert.deepEqual(applyCall(req), c.apply, c.name);
+  }
+});
+
+test("Match UT2004 names the box that holds no number", () => {
+  const filled = { ut2004Sensitivity: "1.25", ut2004Fov: "100", ut2004Speed: "2" };
+  const why = (b: Partial<MouseBoxes>): unknown => mouseRequest("ut2004", boxes({ ...filled, ...b }), basis);
+  assert.equal(why({ ut2004Sensitivity: "" }), "Type your UT2004 sensitivity.");
+  assert.equal(why({ ut2004Fov: "wide" }), "Type your UT2004 field of view.");
+  assert.equal(why({ ut2004Speed: "" }), "Type your UT2004 mouse speed.");
+  // Nothing to preview until a sensitivity is typed.
+  assert.equal(previewWanted("ut2004", boxes({})), false);
+});
+
+test("the arrow keys reach each way of the editor and stop at the ends", () => {
+  assert.deepEqual(WAYS.map((w) => wayForKey(w, "ArrowRight")), ["ut4", "ut2004", "ut2004"]);
+  assert.deepEqual(WAYS.map((w) => wayForKey(w, "ArrowLeft")), ["cm", "cm", "ut4"]);
+  assert.deepEqual([wayForKey("ut4", "Home"), wayForKey("ut4", "End"), wayForKey("ut4", "Tab")], ["cm", "ut2004", null]);
 });
 
 test("a typed distance with a DPI too big is refused in the tab", () => {

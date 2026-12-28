@@ -7,6 +7,8 @@
 //!   ([`pc_edits`], from [`PcSettings::detect`]): the desktop resolution and
 //!   the refresh rate;
 //! - the renderer picked in the tab ([`renderer_edits`]);
+//! - the "Borderless fullscreen" box ([`borderless_edits`],
+//!   [`fullscreen_edits`]);
 //! - the "3D headphone audio" box ([`hrtf_edit`]);
 //! - the frame rate limit ([`frame_rate_limit_edits`]).
 //!
@@ -42,7 +44,8 @@ const RENDERER_KEYS: [&str; 3] = ["GameRenderDevice", "WindowedRenderDevice", "R
 /// The sound driver's section.
 const AUDIO: &str = "ALAudio.ALAudioSubsystem";
 
-/// The Windows game's window section, which holds the fullscreen resolution.
+/// The Windows game's window section, which holds the fullscreen resolution
+/// and how the game starts ([`ScreenMode`]).
 const WINDOWS_CLIENT: &str = "WinDrv.WindowsClient";
 
 /// The Linux and macOS game's window section. Written when the file has it,
@@ -61,6 +64,13 @@ pub const FRAME_RATE_LIMITS: std::ops::RangeInclusive<u32> = 30..=1000;
 /// renderer section can have one too, which the game does not read.
 const FRAME_RATE_LIMIT: &str = "FrameRateLimit";
 
+/// The keys of [`WINDOWS_CLIENT`] that say how the game starts: fullscreen,
+/// and in a borderless window.
+const STARTUP_KEYS: [&str; 2] = ["StartupFullscreen", "StartupBorderless"];
+
+/// The keys of [`WINDOWS_CLIENT`] that hold the size of the game's window.
+const WINDOW_SIZE_KEYS: [&str; 2] = ["WindowedViewportX", "WindowedViewportY"];
+
 /// A renderer the tab offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Renderer {
@@ -71,20 +81,30 @@ pub struct Renderer {
     pub label: &'static str,
 }
 
+impl Renderer {
+    /// Its name in a sentence: the label without what the list adds.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.label.trim_end_matches(" (default)")
+    }
+}
+
 /// The renderers the tab offers, in its order. Every one is set up in the
-/// preset for low input lag and the same look; Direct3D 11 is the default.
+/// preset for low input lag and the same look. "(default)" is only a label:
+/// a fresh install starts with the renderer its preset names, whichever that
+/// is, and nothing here stands in for a renderer the file doesn't name.
 pub const RENDERERS: [Renderer; 6] = [
     Renderer {
-        id: "D3D11Drv.D3D11RenderDevice",
-        label: "Direct3D 11 (default)",
+        id: "ICBINDx11Drv.ICBINDx11RenderDevice",
+        label: "ICBIND (default)",
     },
     Renderer {
         id: "VulkanDrv.VulkanRenderDevice",
         label: "Vulkan",
     },
     Renderer {
-        id: "ICBINDx11Drv.ICBINDx11RenderDevice",
-        label: "ICBIND",
+        id: "D3D11Drv.D3D11RenderDevice",
+        label: "Direct3D 11",
     },
     Renderer {
         id: "OpenGLDrv.OpenGLRenderDevice",
@@ -489,8 +509,70 @@ pub fn frame_rate_limit_edits(limit: u32) -> [Edit<'static>; 2] {
     })
 }
 
-/// The renderer, HRTF and frame rate limit state as the installed
-/// `UnrealTournament.ini` has them.
+/// How the Windows game shows itself when it starts.
+///
+/// From the 469f SDK, `WinDrv/Src/WinViewport.cpp`: the game starts
+/// fullscreen when `StartupFullscreen` is on, else in a window of
+/// `WindowedViewportX` by `WindowedViewportY` (596, 2236-2240). That window
+/// is borderless exactly when it is as large as the desktop (2563-2584);
+/// `StartupBorderless` is only looked at when the renderer of
+/// `GameRenderDevice` could not start (599-603). So a file with
+/// `StartupBorderless` on and another window size starts in a plain window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenMode {
+    /// Fullscreen.
+    Fullscreen,
+    /// A window without a border that fills the desktop.
+    Borderless,
+    /// A window.
+    Window,
+}
+
+/// An edit of [`WINDOWS_CLIENT`], as the "Borderless fullscreen" box makes.
+fn windows_client_edit(key: &'static str, value: String) -> Edit<'static> {
+    Edit {
+        file: SettingsFile::UnrealTournament,
+        section: WINDOWS_CLIENT,
+        when: When::Always,
+        key,
+        value,
+    }
+}
+
+/// The edits that make the Windows game start in a borderless window on a
+/// desktop of `width` by `height`: what the game's own Window Mode menu saves
+/// for "Borderless" (`SetScreenMode`, 469f SDK `WinDrv/Src/WinViewport.cpp`
+/// 332-374, whose resize saves the window's size, 2771-2780). The size is
+/// part of it, since without it the game starts in a plain window
+/// ([`ScreenMode`]). The menu also saves the window's colour depth
+/// (`WindowedColorBits`), which no start reads and is not touched.
+#[must_use]
+pub fn borderless_edits(width: u32, height: u32) -> [Edit<'static>; 4] {
+    let [x, y] = WINDOW_SIZE_KEYS;
+    let [fullscreen, borderless] = STARTUP_KEYS;
+    [
+        windows_client_edit(x, width.to_string()),
+        windows_client_edit(y, height.to_string()),
+        windows_client_edit(fullscreen, "False".to_string()),
+        windows_client_edit(borderless, "True".to_string()),
+    ]
+}
+
+/// The edits that make the Windows game start fullscreen: what its Window
+/// Mode menu saves for "Full Screen" ([`borderless_edits`]). The window's
+/// size stays, as the menu leaves it.
+#[must_use]
+pub fn fullscreen_edits() -> [Edit<'static>; 2] {
+    let [fullscreen, borderless] = STARTUP_KEYS;
+    [
+        windows_client_edit(fullscreen, "True".to_string()),
+        windows_client_edit(borderless, "False".to_string()),
+    ]
+}
+
+/// The renderer, HRTF, frame rate limit and screen mode state as the
+/// installed `UnrealTournament.ini` has them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameSettings {
     /// `GameRenderDevice`, `WindowedRenderDevice` and `RenderDevice` of
@@ -505,6 +587,12 @@ pub struct GameSettings {
     /// `FrameRateLimit` of `[WinDrv.WindowsClient]` and of
     /// `[SDLDrv.SDLClient]`, in that order, trimmed.
     pub frame_rate_limits: [Option<String>; 2],
+    /// `StartupFullscreen` and `StartupBorderless` of
+    /// `[WinDrv.WindowsClient]`, in that order, trimmed.
+    pub startup: [Option<String>; 2],
+    /// `WindowedViewportX` and `WindowedViewportY` of
+    /// `[WinDrv.WindowsClient]`, in that order, trimmed.
+    pub window_size: [Option<String>; 2],
 }
 
 impl GameSettings {
@@ -517,6 +605,8 @@ impl GameSettings {
             hrtf: value(AUDIO, "UseHRTF"),
             viewport_manager: value(ENGINE, "ViewportManager"),
             frame_rate_limits: [WINDOWS_CLIENT, SDL_CLIENT].map(|s| value(s, FRAME_RATE_LIMIT)),
+            startup: STARTUP_KEYS.map(|key| value(WINDOWS_CLIENT, key)),
+            window_size: WINDOW_SIZE_KEYS.map(|key| value(WINDOWS_CLIENT, key)),
         }
     }
 
@@ -591,6 +681,46 @@ impl GameSettings {
         // `as` saturates: a cap above u32 is one no one reaches anyway.
         (limit.is_finite() && limit >= 1.0).then_some(limit as u32)
     }
+
+    /// How the game starts on the desktop `display`; `None` for the SDL
+    /// client, whose source is not public. Worked out as the Windows client
+    /// does ([`ScreenMode`]); without a desktop or window size to compare,
+    /// `StartupBorderless` is taken at its word. A switch that is missing or
+    /// no boolean is off, as the client starts without a default for either
+    /// (`WinDrv/Src/WinClient.cpp` 40-76).
+    #[must_use]
+    pub fn screen_mode(&self, display: Option<&Display>) -> Option<ScreenMode> {
+        if self.client_section() == SDL_CLIENT {
+            return None;
+        }
+        let [fullscreen, borderless] = self
+            .startup
+            .each_ref()
+            .map(|v| v.as_deref().is_some_and(is_on));
+        if fullscreen {
+            return Some(ScreenMode::Fullscreen);
+        }
+        let [x, y] = self
+            .window_size
+            .each_ref()
+            .map(|v| v.as_deref().and_then(|v| v.parse::<u32>().ok()));
+        let fills = match (x.zip(y), display) {
+            (Some(window), Some(d)) => window == (d.width, d.height),
+            _ => borderless,
+        };
+        Some(if fills {
+            ScreenMode::Borderless
+        } else {
+            ScreenMode::Window
+        })
+    }
+}
+
+/// Whether the engine reads a config `bool` as on (ASCII case ignored).
+fn is_on(value: &str) -> bool {
+    ["True", "Yes", "On", "1"]
+        .iter()
+        .any(|on| value.eq_ignore_ascii_case(on))
 }
 
 /// What this PC runs at, for [`pc_edits`]. A `None` keeps the preset's
@@ -1067,7 +1197,10 @@ RenderDevice=D3D11Drv.D3D11RenderDevice\r\n",
     fn settings_are_read_from_the_file() {
         let read = |text: &str| GameSettings::read(&IniDoc::parse(text.as_bytes()));
         let s = read(GAME);
-        assert_eq!(s.offered_renderer(), Some(&RENDERERS[0]));
+        assert_eq!(
+            s.offered_renderer().map(Renderer::name),
+            Some("Direct3D 11")
+        );
         assert!(s.headphone_audio());
 
         // A renderer of the player's own in all three keys, and Autodetect.
@@ -1086,11 +1219,43 @@ RenderDevice=D3D11Drv.D3D11RenderDevice\r\n",
             "[Engine.Engine]\r\nGameRenderDevice=vulkandrv.vulkanrenderdevice \r\n\
 WindowedRenderDevice=VulkanDrv.VulkanRenderDevice\r\nRenderDevice=VULKANDRV.VULKANRENDERDEVICE\r\n",
         );
-        assert_eq!(s.offered_renderer(), Some(&RENDERERS[1]));
+        assert_eq!(s.offered_renderer().map(Renderer::name), Some("Vulkan"));
         assert_eq!(s.hrtf, None);
         assert!(!s.headphone_audio());
         assert_eq!(read(""), GameSettings::default());
         assert_eq!(read("").renderer(), None);
+    }
+
+    #[test]
+    fn icbind_is_listed_first_and_labelled_the_default() {
+        assert_eq!(
+            RENDERERS.map(|r| (r.id, r.label)),
+            [
+                ("ICBINDx11Drv.ICBINDx11RenderDevice", "ICBIND (default)"),
+                ("VulkanDrv.VulkanRenderDevice", "Vulkan"),
+                ("D3D11Drv.D3D11RenderDevice", "Direct3D 11"),
+                ("OpenGLDrv.OpenGLRenderDevice", "OpenGL"),
+                ("XOpenGLDrv.XOpenGLRenderDevice", "XOpenGL"),
+                ("D3D9Drv.D3D9RenderDevice", "Direct3D 9"),
+            ]
+        );
+        assert_eq!(RENDERERS[0].name(), "ICBIND");
+    }
+
+    /// The renderer is the one the file names, whichever the preset that
+    /// wrote it starts with; a file that names none gets none.
+    #[test]
+    fn no_renderer_stands_in_for_the_one_the_file_names() {
+        let read = |text: &str| GameSettings::read(&IniDoc::parse(text.as_bytes()));
+        for r in &RENDERERS {
+            let preset = with_render_devices(GAME, [r.id; 3]);
+            assert_eq!(read(&preset).offered_renderer(), Some(r));
+        }
+        let none = RENDERER_KEYS.iter().fold(GAME.to_string(), |text, key| {
+            text.replace(&format!("\r\n{key}=D3D11Drv.D3D11RenderDevice"), "")
+        });
+        assert_eq!(read(&none).offered_renderer(), None);
+        assert_eq!(read(&none).renderer(), None);
     }
 
     /// The preset's frame rate limit lines: both client sections and a
@@ -1179,6 +1344,122 @@ WindowedRenderDevice=VulkanDrv.VulkanRenderDevice\r\nRenderDevice=VULKANDRV.VULK
             )),
             None
         );
+    }
+
+    /// The preset's window lines, and an SDL section with the same keys.
+    const SCREEN: &str = "[Engine.Engine]\r\nViewportManager=WinDrv.WindowsClient\r\n\r\n\
+[WinDrv.WindowsClient]\r\nWindowedViewportX=1280\r\nWindowedViewportY=720\r\nWindowedColorBits=32\r\n\
+FullscreenViewportX=2560\r\nFullscreenViewportY=1440\r\n; The game starts in fullscreen.\r\n\
+StartupFullscreen=True\r\nStartupBorderless=False\r\n\r\n\
+[SDLDrv.SDLClient]\r\nWindowedViewportX=1280\r\nWindowedViewportY=720\r\nStartupFullscreen=True\r\n";
+
+    /// [`SCREEN`] as the game's Window Mode menu leaves it after
+    /// "Borderless" on a 2560 x 1440 desktop.
+    fn menu_borderless() -> String {
+        SCREEN
+            .replacen("WindowedViewportX=1280", "WindowedViewportX=2560", 1)
+            .replacen("WindowedViewportY=720", "WindowedViewportY=1440", 1)
+            .replacen("StartupFullscreen=True", "StartupFullscreen=False", 1)
+            .replacen("StartupBorderless=False", "StartupBorderless=True", 1)
+    }
+
+    fn mode_on(text: &str, display: Option<Display>) -> Option<ScreenMode> {
+        GameSettings::read(&IniDoc::parse(text.as_bytes())).screen_mode(display.as_ref())
+    }
+
+    #[test]
+    fn both_directions_write_what_the_games_menu_writes() {
+        let dir = system_with(SCREEN);
+        apply_in_build(dir.path(), &borderless_edits(2560, 1440)).unwrap();
+        assert_eq!(game_ini(&dir), menu_borderless());
+        // Back: the two switches; the window keeps the desktop's size.
+        apply_in_build(dir.path(), &fullscreen_edits()).unwrap();
+        assert_eq!(
+            game_ini(&dir),
+            SCREEN
+                .replacen("WindowedViewportX=1280", "WindowedViewportX=2560", 1)
+                .replacen("WindowedViewportY=720", "WindowedViewportY=1440", 1)
+        );
+    }
+
+    #[test]
+    fn the_screen_mode_is_the_one_the_game_starts_in() {
+        use ScreenMode::{Borderless, Fullscreen, Window};
+        let desktop = pc(2560, 1440, 165).display;
+        let borderless = menu_borderless();
+        let window = SCREEN.replacen("StartupFullscreen=True", "StartupFullscreen=False", 1);
+        for display in [desktop, None] {
+            assert_eq!(mode_on(SCREEN, display), Some(Fullscreen));
+            assert_eq!(mode_on(&borderless, display), Some(Borderless));
+            assert_eq!(mode_on(&window, display), Some(Window));
+        }
+        // Fullscreen wins over the other switch.
+        let both = borderless.replacen("StartupFullscreen=False", "StartupFullscreen=True", 1);
+        assert_eq!(mode_on(&both, desktop), Some(Fullscreen));
+        // The desktop is another size now: the game opens a plain window.
+        assert_eq!(
+            mode_on(&borderless, pc(3840, 2160, 60).display),
+            Some(Window)
+        );
+        // A window the size of the desktop has no border, whatever the switch
+        // says.
+        let filling = borderless.replacen("StartupBorderless=True", "StartupBorderless=False", 1);
+        assert_eq!(mode_on(&filling, desktop), Some(Borderless));
+        // Without the switches the game starts in a window.
+        assert_eq!(mode_on("", desktop), Some(Window));
+        // The SDL client's modes are not known.
+        let sdl = SCREEN.replace(
+            "ViewportManager=WinDrv.WindowsClient",
+            "ViewportManager=SDLDrv.SDLClient",
+        );
+        assert_eq!(mode_on(&sdl, desktop), None);
+    }
+
+    /// The mouse row's Hor+ maths reads the size the game opens with from the
+    /// same keys: it follows each change of the box.
+    #[test]
+    fn the_mouse_rows_screen_follows_the_box() {
+        use crate::ut99::mouse::{viewport, Screen};
+        let screen = |width, height, from_desktop| Screen {
+            width,
+            height,
+            from_desktop,
+        };
+        let full = SCREEN.replacen("FullscreenViewportX=2560", "FullscreenViewportX=1920", 1);
+        let dir = system_with(&full);
+        let read = || {
+            viewport(&IniDoc::parse(game_ini(&dir).as_bytes()), || {
+                Some(screen(2560, 1080, true))
+            })
+        };
+        assert_eq!(read(), Some(screen(1920, 1440, false)));
+        apply_in_build(dir.path(), &borderless_edits(2560, 1080)).unwrap();
+        assert_eq!(read(), Some(screen(2560, 1080, true)));
+        apply_in_build(dir.path(), &fullscreen_edits()).unwrap();
+        assert_eq!(read(), Some(screen(1920, 1440, false)));
+    }
+
+    /// The settings the launcher keeps at PG's value leave the screen mode
+    /// alone, at tab open and before Play.
+    #[test]
+    fn the_screen_mode_is_never_set_back() {
+        use crate::ut99::{boundary::testing, force};
+        for edits in [
+            borderless_edits(2560, 1440).to_vec(),
+            fullscreen_edits().to_vec(),
+        ] {
+            for e in &edits {
+                assert!(!force::governs(e.file, e.section, e.key), "{}", e.key);
+            }
+            let system = testing::System::new();
+            let ini = system.path().join("UnrealTournament.ini");
+            fs::write(&ini, SCREEN).unwrap();
+            apply_in_build(system.path(), &edits).unwrap();
+            let chosen = fs::read_to_string(&ini).unwrap();
+            let fixed = testing::guarded_system(system.path(), force::enforce).unwrap();
+            assert_eq!(fixed, []);
+            assert_eq!(fs::read_to_string(&ini).unwrap(), chosen);
+        }
     }
 
     /// An installed game at `<dir>/UnrealTournament99` with `game` as its

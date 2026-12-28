@@ -53,7 +53,9 @@ import {
   type Ut99ResultPlace,
 } from "./ut99-result";
 import {
+  RENDERER_GUIDE,
   archLabel,
+  borderlessBox,
   firstRepair,
   revertCall,
   GAME_KNOWN,
@@ -77,6 +79,7 @@ import {
   reinstallOffer,
   reinstallQuestion,
   reinstallBackedUpQuestion,
+  setBorderlessCall,
   repairAgain,
   repairBackupOf,
   repairStoppedLines,
@@ -88,6 +91,7 @@ import {
   type Ut99Arch,
   type Ut99Offer,
   type Ut99PreviousBuild,
+  type Ut99Settings,
 } from "./ut99-wire";
 import "./ut99.css";
 
@@ -150,19 +154,6 @@ interface Ut99Status {
   // Why `settings` is null with a build installed: UnrealTournament.ini is
   // a link, which the launcher does not read through.
   settings_note: string | null;
-}
-
-// Mirrors src-tauri ut99::install::Ut99Settings: read from the installed
-// UnrealTournament.ini on every status, never remembered.
-interface Ut99Settings {
-  // The renderer all three renderer keys name; null when they disagree or
-  // one is missing.
-  renderer: string | null;
-  renderer_offered: boolean;
-  renderers: { id: string; label: string }[];
-  headphone_audio: boolean;
-  // FrameRateLimit of the client section the game reads; null = no limit.
-  frame_rate_limit: number | null;
 }
 
 // Mirrors ncp_host::ut99::pc::Display. Rates are 0 when Windows doesn't say.
@@ -443,6 +434,7 @@ export async function initUt99(hooks: Ut99Hooks): Promise<void> {
     if (t?.id === "ut99-priority") void setUt99Priority((t as HTMLInputElement).checked);
     if (t?.id === "ut99-renderer") void setUt99Renderer((t as HTMLSelectElement).value);
     if (t?.id === "ut99-hrtf") void setUt99Hrtf((t as HTMLInputElement).checked);
+    if (t?.id === "ut99-borderless") void setUt99Borderless((t as HTMLInputElement).checked);
   });
   document.getElementById("view-ut99")?.addEventListener("input", (ev) => {
     const t = ev.target as HTMLInputElement | null;
@@ -1045,10 +1037,11 @@ function priorityHtml(s: Ut99Status, locked: boolean): string {
     <div class="src">Windows gives the game more processor time than other programs. Turn it off if other programs stutter while you play.</div>`;
 }
 
-// The renderer, 3D headphone audio and frame rate limit, shown with the
-// installed game, plus a notice when the desktop runs below what the monitor
-// can do. The controls show what the game's ini holds; a renderer of the
-// player's own is shown as "Custom" and left until they pick an entry.
+// The renderer, Borderless fullscreen, 3D headphone audio and frame rate
+// limit, shown with the installed game, plus a notice when the desktop runs
+// below what the monitor can do. The controls show what the game's ini
+// holds; a renderer of the player's own is shown as "Custom" and left until
+// they pick an entry.
 function settingsHtml(s: Ut99Status): string {
   const d = s.display;
   const notice =
@@ -1079,17 +1072,22 @@ function settingsHtml(s: Ut99Status): string {
   const advice = weak
     ? "Not recommended on this build. Use your graphics driver instead."
     : "Use the in-game limiter instead of a graphics driver cap.";
+  const box = borderlessBox(set.screen_mode);
+  const borderless = box
+    ? `<label class="ut99-audio">Borderless fullscreen<input id="ut99-borderless" type="checkbox"${box.checked ? " checked" : ""}${
+        box.note ? ` aria-describedby="ut99-borderless-note"` : ""
+      }${dis} /></label>${box.note ? `<div id="ut99-borderless-note" class="src">${box.note}</div>` : ""}`
+    : "";
   return `
     <div class="ut99-card ut99-settings">
       <h3>Video &amp; audio</h3>
       <div class="controls"><label>Renderer<select id="ut99-renderer"${dis}>${custom}${options}</select></label></div>
       <details class="ut99-renderer-guide">
         <summary>Which renderer should I use?</summary>
-        <div><strong>Modern PC</strong>Direct3D 11 → Vulkan → ICBIND → OpenGL → XOpenGL</div>
-        <div><strong>Older or low-end PC, including older Intel graphics</strong>Direct3D 9 → OpenGL</div>
-        <div><strong>Intel Arc</strong>Vulkan → OpenGL</div>
+        ${RENDERER_GUIDE.map((g) => `<div><strong>${g.pc}</strong>${g.order}</div>`).join("")}
       </details>
       ${notice}
+      ${borderless}
       <label class="ut99-audio">3D headphone audio<input id="ut99-hrtf" type="checkbox"${set.headphone_audio ? " checked" : ""}${dis} /></label>
       <div class="src">Turn off Windows Sonic and other surround effects.</div>
       <div class="ut99-fps-limit">
@@ -1674,6 +1672,13 @@ async function setUt99Renderer(id: string): Promise<void> {
 
 async function setUt99Hrtf(enabled: boolean): Promise<void> {
   await changeUt99Setting("ut99_set_hrtf", { enabled });
+}
+
+// The mouse row works its turn out for the picture the game opens with, so
+// it is read again for the new screen mode.
+async function setUt99Borderless(enabled: boolean): Promise<void> {
+  const call = setBorderlessCall(enabled);
+  if (await changeUt99Setting(call.command, call.args)) void refreshUt99Mouse();
 }
 
 // Sets the game's own frame rate limit from the box; empty is no limit. The

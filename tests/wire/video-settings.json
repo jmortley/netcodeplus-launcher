@@ -1,0 +1,150 @@
+{
+  "calls": {
+    "tick": {
+      "args": {
+        "enabled": true
+      },
+      "command": "ut99_set_borderless"
+    },
+    "untick": {
+      "args": {
+        "enabled": false
+      },
+      "command": "ut99_set_borderless"
+    }
+  },
+  "settings": {
+    "borderless": {
+      "frame_rate_limit": null,
+      "headphone_audio": true,
+      "renderer": "ICBINDx11Drv.ICBINDx11RenderDevice",
+      "renderer_offered": true,
+      "renderers": [
+        {
+          "id": "ICBINDx11Drv.ICBINDx11RenderDevice",
+          "label": "ICBIND (default)"
+        },
+        {
+          "id": "VulkanDrv.VulkanRenderDevice",
+          "label": "Vulkan"
+        },
+        {
+          "id": "D3D11Drv.D3D11RenderDevice",
+          "label": "Direct3D 11"
+        },
+        {
+          "id": "OpenGLDrv.OpenGLRenderDevice",
+          "label": "OpenGL"
+        },
+        {
+          "id": "XOpenGLDrv.XOpenGLRenderDevice",
+          "label": "XOpenGL"
+        },
+        {
+          "id": "D3D9Drv.D3D9RenderDevice",
+          "label": "Direct3D 9"
+        }
+      ],
+      "screen_mode": "borderless"
+    },
+    "fullscreen": {
+      "frame_rate_limit": null,
+      "headphone_audio": true,
+      "renderer": "ICBINDx11Drv.ICBINDx11RenderDevice",
+      "renderer_offered": true,
+      "renderers": [
+        {
+          "id": "ICBINDx11Drv.ICBINDx11RenderDevice",
+          "label": "ICBIND (default)"
+        },
+        {
+          "id": "VulkanDrv.VulkanRenderDevice",
+          "label": "Vulkan"
+        },
+        {
+          "id": "D3D11Drv.D3D11RenderDevice",
+          "label": "Direct3D 11"
+        },
+        {
+          "id": "OpenGLDrv.OpenGLRenderDevice",
+          "label": "OpenGL"
+        },
+        {
+          "id": "XOpenGLDrv.XOpenGLRenderDevice",
+          "label": "XOpenGL"
+        },
+        {
+          "id": "D3D9Drv.D3D9RenderDevice",
+          "label": "Direct3D 9"
+        }
+      ],
+      "screen_mode": "fullscreen"
+    },
+    "sdl": {
+      "frame_rate_limit": null,
+      "headphone_audio": true,
+      "renderer": "ICBINDx11Drv.ICBINDx11RenderDevice",
+      "renderer_offered": true,
+      "renderers": [
+        {
+          "id": "ICBINDx11Drv.ICBINDx11RenderDevice",
+          "label": "ICBIND (default)"
+        },
+        {
+          "id": "VulkanDrv.VulkanRenderDevice",
+          "label": "Vulkan"
+        },
+        {
+          "id": "D3D11Drv.D3D11RenderDevice",
+          "label": "Direct3D 11"
+        },
+        {
+          "id": "OpenGLDrv.OpenGLRenderDevice",
+          "label": "OpenGL"
+        },
+        {
+          "id": "XOpenGLDrv.XOpenGLRenderDevice",
+          "label": "XOpenGL"
+        },
+        {
+          "id": "D3D9Drv.D3D9RenderDevice",
+          "label": "Direct3D 9"
+        }
+      ],
+      "screen_mode": null
+    },
+    "window": {
+      "frame_rate_limit": null,
+      "headphone_audio": true,
+      "renderer": "ICBINDx11Drv.ICBINDx11RenderDevice",
+      "renderer_offered": true,
+      "renderers": [
+        {
+          "id": "ICBINDx11Drv.ICBINDx11RenderDevice",
+          "label": "ICBIND (default)"
+        },
+        {
+          "id": "VulkanDrv.VulkanRenderDevice",
+          "label": "Vulkan"
+        },
+        {
+          "id": "D3D11Drv.D3D11RenderDevice",
+          "label": "Direct3D 11"
+        },
+        {
+          "id": "OpenGLDrv.OpenGLRenderDevice",
+          "label": "OpenGL"
+        },
+        {
+          "id": "XOpenGLDrv.XOpenGLRenderDevice",
+          "label": "XOpenGL"
+        },
+        {
+          "id": "D3D9Drv.D3D9RenderDevice",
+          "label": "Direct3D 9"
+        }
+      ],
+      "screen_mode": "window"
+    }
+  }
+}

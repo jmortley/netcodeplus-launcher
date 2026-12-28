@@ -45,7 +45,7 @@ import {
 import { askStep } from "./ut99-ask";
 import { backupDate, notesHtml, stepUt99Backup } from "./ut99-backups";
 import { invoke } from "./ut99-log";
-import { backsUpAutomatically, importBackHtml, importDoneHtml, withBackup, type Ut99Pruned } from "./ut99-wire";
+import { backsUpAutomatically, importBackHtml, importDoneHtml, rendererName, withBackup, type Ut99Pruned } from "./ut99-wire";
 import { clearResult, resultHtml, resultOf, showResult, startUt99Action } from "./ut99-result";
 import { refreshUt99Mouse } from "./ut99-sens";
 import "./ut99-import.css";
@@ -277,14 +277,9 @@ function mouseSummary(group: Row[]): string {
   return parts.length ? parts.join(", ") : settings(entries.length);
 }
 
-// The renderer row (mirrors look::RENDERER): its values are named as the
-// Renderer list names them; a value the list doesn't offer shows as it is.
+// The renderer row (mirrors look::RENDERER): its values are named by
+// rendererName.
 const RENDERER_ROW = "look:renderer";
-
-function rendererName(value: string): string {
-  const id = value.trim().toLowerCase();
-  return imp.renderers.find((r) => r.id.toLowerCase() === id)?.label ?? value;
-}
 
 // What a player calls the section a picture setting is in: the renderer, or
 // the game itself for the brightness slider.
@@ -494,7 +489,7 @@ function rowHtml(r: Row, disabled: string): string {
       : "";
   if (r.id === RENDERER_ROW) {
     const e = r.entries[0];
-    const name = (v: string | null | undefined) => shown(v == null ? null : rendererName(v), false);
+    const name = (v: string | null | undefined) => shown(v == null ? null : rendererName(imp.renderers, v), false);
     const after = now ? `<span class="ut99-import-after ut99-import-changed">${name(e?.yours)}</span>` : `<span class="ut99-import-after ut99-import-same">${name(e?.now)}</span>`;
     return `<li class="${cls}"><label>${box}<span class="ut99-import-key">${escape(r.label)}</span></label>
       <span>${name(e?.now)}</span><span>${name(e?.old)}</span>${after}${note}${held}</li>`;

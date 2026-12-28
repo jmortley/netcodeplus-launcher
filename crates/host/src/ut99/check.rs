@@ -1147,6 +1147,16 @@ mod tests {
             let files = PlayerFiles::load(dir.path()).unwrap();
             assert_eq!(check(&list, &files, Client::Windows), [], "{}", r.id);
         }
+        // The Borderless fullscreen box, either way: nothing PG checks.
+        for edits in [
+            tune::borderless_edits(3840, 2160).to_vec(),
+            tune::fullscreen_edits().to_vec(),
+        ] {
+            tune::apply_in_build(dir.path(), &edits).unwrap();
+            let files = PlayerFiles::load(dir.path()).unwrap();
+            assert_eq!(check(&list, &files, Client::Windows), []);
+            assert_eq!(super::super::force::fixes(&files), []);
+        }
     }
 
     /// OldUnreal's own files as the player's (`Default.ini` as

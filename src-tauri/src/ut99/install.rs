@@ -53,11 +53,11 @@
 //! Updates, switches and going back never write it: they carry the player's
 //! settings over.
 //!
-//! The renderer, the 3D headphone audio box and the frame rate limit are read
-//! from the installed `UnrealTournament.ini` for every status, never
-//! remembered, and written into it on request ([`ut99_set_renderer`],
-//! [`ut99_set_hrtf`], [`ut99_set_frame_rate_limit`]), through the same
-//! writer.
+//! The renderer, the Borderless fullscreen box, the 3D headphone audio box and
+//! the frame rate limit are read from the installed `UnrealTournament.ini`
+//! for every status, never remembered, and written into it on request
+//! ([`ut99_set_renderer`], [`ut99_set_borderless`], [`ut99_set_hrtf`],
+//! [`ut99_set_frame_rate_limit`]), through the same writer.
 //!
 //! Two actions put PG's settings back on request. [`ut99_reset_settings`]
 //! replaces one settings file in the installed game with the preset's, after
@@ -99,7 +99,7 @@ use ncp_host::ut99::switch::{
     Recovery, SwitchError,
 };
 use ncp_host::ut99::tree::{self, ListedBuild, TreeList, TreeListError};
-use ncp_host::ut99::tune::{self, Edit, GameSettings, PcSettings, Renderer};
+use ncp_host::ut99::tune::{self, Edit, GameSettings, PcSettings, Renderer, ScreenMode};
 use ncp_host::ut99::vcruntime::{self, Remedy, RuntimeState};
 use ncp_host::ut99::verified;
 use ncp_host::{BuildOptions, InstalledBuild, Ut99State};
@@ -431,6 +431,10 @@ pub struct Ut99Settings {
     pub renderer_offered: bool,
     /// The renderers the tab offers, in its order.
     pub renderers: &'static [Renderer],
+    /// How the Windows game starts on this PC's desktop
+    /// ([`GameSettings::screen_mode`]); `None` when the game uses the SDL
+    /// client, and the tab then has no Borderless fullscreen box.
+    pub screen_mode: Option<ScreenMode>,
     /// The 3D headphone audio box is ticked: `UseHRTF=Enable`, nothing else.
     pub headphone_audio: bool,
     /// The game's own frame rate cap, from the client section the game
@@ -439,7 +443,7 @@ pub struct Ut99Settings {
 }
 
 impl Ut99Settings {
-    fn from_game(game: &GameSettings) -> Self {
+    pub(super) fn from_game(game: &GameSettings, display: Option<&Display>) -> Self {
         let offered = game.offered_renderer();
         Self {
             renderer: offered
@@ -448,6 +452,7 @@ impl Ut99Settings {
                 .map(str::to_string),
             renderer_offered: offered.is_some(),
             renderers: &tune::RENDERERS,
+            screen_mode: game.screen_mode(display),
             headphone_audio: game.headphone_audio(),
             frame_rate_limit: game.frame_rate_limit(),
         }
@@ -1493,7 +1498,8 @@ fn current_status_with(
     status.refused = refused;
     status.game_running = state.install_path.as_deref().is_some_and(running);
     if let Some(root) = root.filter(|_| state.installed_build.is_some()) {
-        status.settings = installed_settings(&game_dir(root));
+        status.display = pc::display();
+        status.settings = installed_settings(&game_dir(root), status.display.as_ref());
         if status.settings.is_none() {
             status.settings_note =
                 linked_settings_file(&game_dir(root), SettingsFile::UnrealTournament);
@@ -1508,18 +1514,17 @@ fn current_status_with(
                     Some(set) => frame_cap_note(&b.tag, set.frame_rate_limit),
                     None => super::weak_frame_limiter(&b.tag).then_some(FrameCapNote::Driver),
                 });
-        status.display = pc::display();
     }
     Ok(status)
 }
 
-/// The renderer, 3D headphone audio and frame rate limit state of the game
-/// tree at `game`, read from its `UnrealTournament.ini`; `None` when that
-/// can't be read.
-fn installed_settings(game: &Path) -> Option<Ut99Settings> {
+/// The settings the tab shows outside the advanced options ([`Ut99Settings`])
+/// of the game tree at `game` on the desktop `display`, read from its
+/// `UnrealTournament.ini`; `None` when that can't be read.
+fn installed_settings(game: &Path, display: Option<&Display>) -> Option<Ut99Settings> {
     GameSettings::load(&game.join("System"))
         .ok()
-        .map(|s| Ut99Settings::from_game(&s))
+        .map(|s| Ut99Settings::from_game(&s, display))
 }
 
 /// Make the launcher's `downloads` folder `dir` (`<root>/downloads`) when it
@@ -5014,6 +5019,35 @@ pub fn ut99_set_renderer(app: AppHandle, id: String) -> Result<Ut99Status, Strin
     let edits = tune::renderer_edits(&id)
         .ok_or_else(|| format!("{id} isn't a renderer the launcher offers"))?;
     edit_installed(&app, &edits)
+}
+
+/// What ticking the Borderless fullscreen box says when the desktop's size
+/// can't be read. The game starts borderless only in a window of exactly that
+/// size ([`ScreenMode`]); without it the box would give a plain window.
+const NO_DESKTOP_SIZE: &str = "The launcher couldn't read your screen's size, so nothing was changed. To switch in the game, open Options, Preferences, Video and set Window Mode to Borderless.";
+
+/// The edits of the Borderless fullscreen box, ticked (`enabled`) or not, on
+/// the desktop `display`.
+fn screen_mode_edits(
+    enabled: bool,
+    display: Option<&Display>,
+) -> Result<Vec<Edit<'static>>, String> {
+    if !enabled {
+        return Ok(tune::fullscreen_edits().to_vec());
+    }
+    let d = display.ok_or(NO_DESKTOP_SIZE)?;
+    Ok(tune::borderless_edits(d.width, d.height).to_vec())
+}
+
+/// Tick or untick the Borderless fullscreen box: the installed game starts in
+/// a borderless window the size of the desktop, or fullscreen, as the game's
+/// own Window Mode menu saves them in its `UnrealTournament.ini`.
+#[tauri::command]
+pub fn ut99_set_borderless(app: AppHandle, enabled: bool) -> Result<Ut99Status, String> {
+    let edits = screen_mode_edits(enabled, pc::display().as_ref())?;
+    let status = edit_installed(&app, &edits)?;
+    tracing::info!(borderless = enabled, "UT99 screen mode saved");
+    Ok(status)
 }
 
 /// Tick or untick the 3D headphone audio box: `UseHRTF=Enable` or
@@ -9264,12 +9298,51 @@ mod tests {
             GAME_INI.replace("D3D11Drv.D3D11RenderDevice", "VulkanDrv.VulkanRenderDevice")
         );
         write_installed(&state_file, &[tune::hrtf_edit(false)], |_| false).unwrap();
-        let settings = installed_settings(ini.parent().unwrap().parent().unwrap()).unwrap();
+        let settings = installed_settings(ini.parent().unwrap().parent().unwrap(), None).unwrap();
         assert_eq!(
             settings.renderer.as_deref(),
             Some("VulkanDrv.VulkanRenderDevice")
         );
         assert!(settings.renderer_offered && !settings.headphone_audio);
+    }
+
+    #[test]
+    fn the_borderless_box_writes_the_screen_mode_and_is_refused_while_the_game_runs() {
+        let _serial = crate::ut99::content::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let desktop = Display {
+            width: 2560,
+            height: 1440,
+            current_hz: 165,
+            max_hz: 165,
+        };
+        let game_ini = format!("{GAME_INI}\r\n[WinDrv.WindowsClient]\r\nWindowedViewportX=1280\r\nWindowedViewportY=720\r\nStartupFullscreen=True\r\nStartupBorderless=False\r\n");
+        let (_dir, state_file, ini) = installed_with(&game_ini);
+        let game = ini.parent().unwrap().parent().unwrap();
+        let mode = || {
+            installed_settings(game, Some(&desktop))
+                .unwrap()
+                .screen_mode
+        };
+        assert_eq!(mode(), Some(ScreenMode::Fullscreen));
+
+        let on = screen_mode_edits(true, Some(&desktop)).unwrap();
+        let off = screen_mode_edits(false, Some(&desktop)).unwrap();
+        for edits in [&on, &off] {
+            let err = write_installed(&state_file, edits, |_| true).unwrap_err();
+            assert_eq!(err, GAME_RUNNING_CHANGE);
+            assert_eq!(fs::read_to_string(&ini).unwrap(), game_ini);
+        }
+
+        write_installed(&state_file, &on, |_| false).unwrap();
+        assert_eq!(mode(), Some(ScreenMode::Borderless));
+        write_installed(&state_file, &off, |_| false).unwrap();
+        assert_eq!(mode(), Some(ScreenMode::Fullscreen));
+
+        // Without the desktop's size only fullscreen can be chosen.
+        assert_eq!(screen_mode_edits(true, None).unwrap_err(), NO_DESKTOP_SIZE);
+        assert_eq!(screen_mode_edits(false, None).unwrap(), off);
     }
 
     #[test]
@@ -9310,7 +9383,11 @@ mod tests {
         assert!(!settings.headphone_audio);
         assert_eq!(settings.renderers.len(), 6);
         let json = serde_json::to_value(&settings).unwrap();
-        assert_eq!(json["renderers"][0]["id"], "D3D11Drv.D3D11RenderDevice");
+        assert_eq!(
+            json["renderers"][0]["id"],
+            "ICBINDx11Drv.ICBINDx11RenderDevice"
+        );
+        assert_eq!(json["renderers"][0]["label"], "ICBIND (default)");
         assert_eq!(json["renderers"][3]["label"], "OpenGL");
         assert_eq!(json["renderers"][4]["label"], "XOpenGL");
         assert_eq!(json["renderers"][5]["label"], "Direct3D 9");
@@ -9323,7 +9400,7 @@ mod tests {
         );
         let (_dir, state_file, _) = installed_with(&mixed);
         let game = game_dir(&state::read(&state_file).unwrap().install_path.unwrap());
-        let settings = installed_settings(&game).unwrap();
+        let settings = installed_settings(&game, None).unwrap();
         assert_eq!(settings.renderer, None);
         assert!(!settings.renderer_offered);
         assert!(settings.headphone_audio);
@@ -9350,7 +9427,7 @@ mod tests {
         );
         let game = ini.parent().unwrap().parent().unwrap();
         assert_eq!(
-            installed_settings(game).unwrap().frame_rate_limit,
+            installed_settings(game, None).unwrap().frame_rate_limit,
             Some(240)
         );
 
@@ -9359,7 +9436,10 @@ mod tests {
             write_installed(&state_file, &limit_edits(Some(144.0)), |_| false).unwrap();
             write_installed(&state_file, &limit_edits(off), |_| false).unwrap();
             assert_eq!(fs::read_to_string(&ini).unwrap(), CAPPED_INI);
-            assert_eq!(installed_settings(game).unwrap().frame_rate_limit, None);
+            assert_eq!(
+                installed_settings(game, None).unwrap().frame_rate_limit,
+                None
+            );
         }
     }
 

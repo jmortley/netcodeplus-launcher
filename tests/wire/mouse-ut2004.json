@@ -1,0 +1,55 @@
+{
+  "basis": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": 800 },
+  "cases": [
+    {
+      "name": "all three typed, a DPI shown, shared boxes as shown",
+      "boxes": {
+        "dpi": "800", "cm": "34.50", "gameSens": "3", "ut4Sensitivity": "", "ut4Fov": "",
+        "ut2004Sensitivity": "0.268", "ut2004Fov": "101", "ut2004Speed": "1.5",
+        "fov": "100", "turnSpeed": "1", "lookSpeed": "1",
+        "last": null, "fovTyped": false, "turnSpeedTyped": false, "lookSpeedTyped": false,
+        "fovMode": "stretch", "fovModeTyped": false
+      },
+      "preview": {
+        "command": "ut99_preview_mouse_from_ut2004",
+        "args": {
+          "sensitivity": 0.268, "fov": 101, "speed": 1.5, "dpi": 800,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null, "mode": "stretch" }
+        }
+      },
+      "apply": {
+        "command": "ut99_mouse_from_ut2004",
+        "args": {
+          "sensitivity": 0.268, "fov": 101, "speed": 1.5, "dpi": 800,
+          "shared": { "fov": null, "turnSpeed": null, "lookSpeed": null, "mode": "stretch" },
+          "shown": { "values": "MouseSensitivity=3|DefaultFOV=100|MouseX=1|MouseY=1", "dpi": null }
+        }
+      }
+    },
+    {
+      "name": "field of view left empty, speed as filled in, no DPI, every shared box typed",
+      "boxes": {
+        "dpi": "", "cm": "", "gameSens": "3", "ut4Sensitivity": "", "ut4Fov": "",
+        "ut2004Sensitivity": "1.25", "ut2004Fov": "", "ut2004Speed": "2",
+        "fov": "95", "turnSpeed": "1.5", "lookSpeed": "-1.5",
+        "last": null, "fovTyped": true, "turnSpeedTyped": true, "lookSpeedTyped": true,
+        "fovMode": "hor_plus", "fovModeTyped": true
+      },
+      "preview": {
+        "command": "ut99_preview_mouse_from_ut2004",
+        "args": {
+          "sensitivity": 1.25, "fov": 90, "speed": 2, "dpi": null,
+          "shared": { "fov": 95, "turnSpeed": 1.5, "lookSpeed": -1.5, "mode": "hor_plus" }
+        }
+      },
+      "apply": {
+        "command": "ut99_mouse_from_ut2004",
+        "args": {
+          "sensitivity": 1.25, "fov": 90, "speed": 2, "dpi": null,
+          "shared": { "fov": 95, "turnSpeed": 1.5, "lookSpeed": -1.5, "mode": "hor_plus" },
+          "shown": null
+        }
+      }
+    }
+  ]
+}

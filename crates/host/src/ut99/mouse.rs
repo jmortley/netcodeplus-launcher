@@ -580,6 +580,28 @@ impl Ut99Mouse {
         sens::ut4_to_ut99(ut4_sensitivity, ut4_fov, self.fov, self.turn_speed)
     }
 
+    /// The `MouseSensitivity` that turns as far per mouse movement as UT2004
+    /// `MouseSensitivity` `ut2004_sensitivity` at UT2004 field of view
+    /// `ut2004_fov` and `MouseX` axis speed `ut2004_speed`.
+    ///
+    /// # Errors
+    ///
+    /// [`SensError`] for a value out of range.
+    pub fn sensitivity_from_ut2004(
+        &self,
+        ut2004_sensitivity: f64,
+        ut2004_fov: f64,
+        ut2004_speed: f64,
+    ) -> Result<f64, SensError> {
+        sens::ut2004_to_ut99(
+            ut2004_sensitivity,
+            ut2004_fov,
+            ut2004_speed,
+            self.fov,
+            self.turn_speed,
+        )
+    }
+
     /// `MouseY` has a speed of its own that differs from `MouseX`'s in size,
     /// so up and down turn at another rate than left and right. (Only its
     /// sign differing means inverted, not a different rate.)
@@ -1598,6 +1620,20 @@ mod tests {
         // (sens.alde.dev's `ze`), the same as this file.
         let s = m.sensitivity_from_ut4(0.557_251_9, 104.0).unwrap();
         assert!(m.holds(s));
+    }
+
+    #[test]
+    fn ut2004_sensitivity_converts_without_a_dpi() {
+        let m = read(USER_INI).unwrap();
+        // UT2004 0.16331097 at FOV 101 and speed 2 is 44.38 cm/360 at 1600
+        // DPI (sens.alde.dev's `Te`), the same as this file; 0.32662194 at
+        // speed 1 too.
+        for (sensitivity, speed) in [(0.163_310_97, 2.0), (0.326_621_94, 1.0)] {
+            let s = m
+                .sensitivity_from_ut2004(sensitivity, 101.0, speed)
+                .unwrap();
+            assert!(m.holds(s), "{s}");
+        }
     }
 
     /// Lines copied from the 469f RC7 patch's own `System/DefUser.ini` (the

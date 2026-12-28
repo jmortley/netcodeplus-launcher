@@ -224,6 +224,61 @@ export function gameLine(look: GameLook, launching: boolean, running: boolean): 
   return launching || running ? "Close UT99 to change settings, import files or install updates." : null;
 }
 
+// ---- UT99 tab: Video & audio -------------------------------------------------
+
+// Mirrors ncp_host::ut99::tune::ScreenMode: how the Windows game starts.
+export type ScreenMode = "fullscreen" | "borderless" | "window";
+
+// Mirrors ncp_host::ut99::tune::Renderer.
+export interface Renderer {
+  id: string;
+  label: string;
+}
+
+// Mirrors src-tauri ut99::install::Ut99Settings: read from the installed
+// UnrealTournament.ini on every status, never remembered.
+export interface Ut99Settings {
+  // The renderer all three renderer keys name; null when they disagree or
+  // one is missing.
+  renderer: string | null;
+  renderer_offered: boolean;
+  renderers: Renderer[];
+  // null when the game doesn't use its Windows client.
+  screen_mode: ScreenMode | null;
+  headphone_audio: boolean;
+  // FrameRateLimit of the client section the game reads; null = no limit.
+  frame_rate_limit: number | null;
+}
+
+// Which renderer to try first, by PC.
+export const RENDERER_GUIDE: readonly { pc: string; order: string }[] = [
+  { pc: "Modern PC", order: "ICBIND → Vulkan → Direct3D 11 → OpenGL → XOpenGL" },
+  { pc: "Older or low-end PC, including older Intel graphics", order: "Direct3D 9 → OpenGL" },
+  { pc: "Intel Arc", order: "Vulkan → OpenGL" },
+];
+
+// What a player calls the renderer whose class is `value`: its name in the
+// Renderer list without "(default)"; a value the list doesn't offer as it is.
+export function rendererName(renderers: readonly Renderer[], value: string): string {
+  const id = value.trim().toLowerCase();
+  return renderers.find((r) => r.id.toLowerCase() === id)?.label.replace(/ \(default\)$/, "") ?? value;
+}
+
+// The Borderless fullscreen box for a game that starts in `mode`: ticked or
+// not, and the line under it; null: no box.
+export function borderlessBox(mode: ScreenMode | null): { checked: boolean; note: string | null } | null {
+  if (mode === null) return null;
+  return {
+    checked: mode === "borderless",
+    note: mode === "window" ? "The game is set to run in a window. Tick this box for borderless fullscreen." : null,
+  };
+}
+
+// What a click on the Borderless fullscreen box sends.
+export function setBorderlessCall(enabled: boolean): { command: "ut99_set_borderless"; args: { enabled: boolean } } {
+  return { command: "ut99_set_borderless", args: { enabled } };
+}
+
 // ---- UT99 tab: the lines of the note at the top --------------------------
 
 // One line of the note: which, and what its Dismiss does: a line id the

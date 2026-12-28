@@ -598,8 +598,8 @@ mod tests {
         assert_eq!(
             sections,
             [
-                "D3D11Drv.D3D11RenderDevice",
                 "VulkanDrv.VulkanRenderDevice",
+                "D3D11Drv.D3D11RenderDevice",
                 "OpenGLDrv.OpenGLRenderDevice",
                 "XOpenGLDrv.XOpenGLRenderDevice",
                 "D3D9Drv.D3D9RenderDevice",

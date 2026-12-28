@@ -11,6 +11,17 @@
   --ut99-error: #b42323;
   color-scheme: light;
 }
+/* The UT99 row's mark in the sidebar: the game's emblem as a mask, so it takes
+   the row's colour like the other rows' icons. A filled disc, so a little
+   larger than the drawn ones (as the UT4 row's mark is). */
+.nav-ico-ut99 {
+  width: 24px;
+  height: 24px;
+  margin: -2px;
+  background: currentColor;
+  -webkit-mask: url("./assets/ut99-mark.svg") center / contain no-repeat;
+  mask: url("./assets/ut99-mark.svg") center / contain no-repeat;
+}
 .ut99-header,
 .ut99-row,
 .ut99-advanced-row,
@@ -37,7 +48,14 @@
   font-weight: 400;
   color: var(--txt-dim);
 }
-#view-ut99 #ut99-help-toggle { margin: 0; }
+.ut99-header-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.ut99-header-links .src { color: var(--txt-dim); font-size: 13px; }
+#view-ut99 .ut99-header-links button { margin: 0; }
 #ut99-panel button { margin: 0; }
 #ut99-panel button:disabled { opacity: .55; cursor: not-allowed; }
 #ut99-panel .link-btn { font-size: 13px; text-underline-offset: 3px; }
