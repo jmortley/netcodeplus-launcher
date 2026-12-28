@@ -79,7 +79,7 @@ fn status_for_entry(
 
 /// Debug-only preview of the Convergence card when the currently published
 /// launcher manifest has not activated the offer yet. These hashes identify
-/// Convergence 1.0.3, built from UT4-Convergence commit e3b6cb0. Debug installs
+/// Convergence 1.0.6, published from the current UT4-Convergence release. Debug installs
 /// use `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
 /// entry before downloading this URL.
 #[cfg(debug_assertions)]
@@ -87,18 +87,18 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.3".to_string(),
-        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.3/Convergence.zip".to_string(),
-        sha256: digest("37DF1CC86326FE0FC1C738062982782CD3B16E3D5D513BDF1F477DEAC921C236"),
-        size_bytes: 525161,
+        version: "1.0.6".to_string(),
+        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.6/Convergence.zip".to_string(),
+        sha256: digest("D6B2B1B7E5948A1B44A64325E5FCA0B645573F9EFEC91BD3891EC3117229DE54"),
+        size_bytes: 544121,
         voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
         voice_relay_host: Some("45.66.136.15".to_string()),
         voice_relay_port: Some(52020),
         version_dll_sha256: digest(
-            "10B61159F107A2349D0ED6EAE3E288FA01B2FD26B8283FD3CF3D85A37F5E396C",
+            "2333C9FB8695A9CE185D2D025E0E8B0A3ED08BE912884EF302584ADE94BE7A29",
         ),
         vivox_dll_sha256: digest(
-            "7560EB298D16C97DDC0BBD5EA5AC9A6893BA1DBF2BFE9EAD5B82052C7C4ADB03",
+            "A4778414F85F3CAB4790B443918995CFEB864B36748DF5A2CE966AA36AE1412A",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
