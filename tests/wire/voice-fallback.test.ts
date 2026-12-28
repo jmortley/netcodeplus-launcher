@@ -18,7 +18,7 @@ test("voice opt-in reports the blocker without waiting for the warning UI", () =
   assert.equal(warning, VOICE_UNAVAILABLE);
   assert.equal(shown, VOICE_UNAVAILABLE);
   assert.equal(warning!.includes("without voice enrollment"), true);
-  assert.equal(warning!.includes("may still connect"), true);
+  assert.equal(warning!.includes("launcher will stay open"), true);
 });
 
 test("a broken warning UI cannot prevent the normal launch path", async () => {

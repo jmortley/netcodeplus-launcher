@@ -290,6 +290,8 @@ mod tests {
                 .args(["--exact", "voice_launch::tests::game_environment_fixture"])
                 .env("NCP_CONVERGENCE_MODE", "session")
                 .env("NCP_CONVERGENCE_SESSION_FILE", "stale")
+                .env("VIVOX_RELAY_HOST", "stale.example.test")
+                .env("VIVOX_RELAY_PORT", "1")
                 .env(
                     "NCP_TEST_VOICE_EXPECT",
                     if session.is_some() {
