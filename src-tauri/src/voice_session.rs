@@ -174,8 +174,7 @@ where
     Ok((game, voice))
 }
 
-#[cfg(any(windows, test))]
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) async fn prepare_with_refresh<R, RF, M, MF, E, EF, T>(
     refresh: R,
     mint: M,
@@ -229,7 +228,6 @@ pub(crate) fn decode_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 /// Parse only the expected ticket service response. Never include a response
 /// body in errors: it may contain a relay key.
 #[cfg(any(windows, test))]
-#[allow(dead_code)]
 fn parse_enrollment(
     response: &str,
     account: &[u8; 16],
@@ -247,7 +245,6 @@ fn parse_enrollment(
 /// Redeem the one-use enrollment code only after the deployment configuration
 /// has been verified by `service_configuration_verified`.
 #[cfg(windows)]
-#[allow(dead_code)]
 pub(crate) async fn enroll(
     base_url: &str,
     exchange_code: &str,
@@ -274,7 +271,6 @@ pub(crate) async fn enroll(
 /// Encodes the agreed CurrentUser-DPAPI plaintext after verifying the account
 /// and expiry encoded in the service response. Authenticity is verified by the
 /// relay; this parser does not claim to verify the ticket's signature.
-#[allow(dead_code)]
 pub(crate) fn encode(
     ticket: &[u8],
     relay_key: &[u8],

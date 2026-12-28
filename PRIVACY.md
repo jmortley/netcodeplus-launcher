@@ -109,14 +109,16 @@ administrator helper for protected folders. Restore uses the saved backup and
 signed installation evidence.
 
 Launcher-managed voice is opt-in and activates only for an installed DLL whose
- digest is named by the current verified signed manifest. Before using the
- player's login session, the launcher sends an empty HTTPS `POST /configuration`
- request to the Convergence ticket service whose base URL is carried by the
- signed Convergence manifest entry. It requires the expected Launcher OAuth
- client ID,
-relay-key provisioning, and a ticket lifetime of at least one hour. A timeout,
-network failure, malformed response, different client, missing relay key, or
-shorter lifetime disables managed voice and the game launches normally.
+digest is named by the current verified signed manifest. The managed voice relay
+host and port, like the ticket-service base URL, come from that signed
+Convergence manifest entry and are passed to the game only for the managed
+session. Before using the player's login session, the launcher sends an empty
+HTTPS `POST /configuration` request to the Convergence ticket service whose base
+URL is carried by the signed Convergence manifest entry. It requires the expected
+Launcher OAuth client ID, relay-key provisioning, and a ticket lifetime of at
+least one hour. A timeout, network failure, malformed response, different client,
+missing relay key, or shorter lifetime disables managed voice and the game
+launches normally.
 
 After that check, the launcher refreshes the player's master-server session once,
 mints a one-use enrollment exchange code, and sends that code over HTTPS to the

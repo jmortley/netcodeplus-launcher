@@ -4074,7 +4074,13 @@ async function connectToNow(server: string, password: string, status: HTMLElemen
     } catch (err) {
       if (handleReloginError(err, status)) return;
       if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
-      if (status) status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
+      const msg = String(err);
+      if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
+        if (status) status.innerHTML = `<span class="warn">Launch failed: Windows says the game needs administrator. It's likely set to "Run as administrator" — use the notice above to clear that flag (recommended), or launch as admin.</span>`;
+        void renderAdminWarning();
+      } else if (status) {
+        status.innerHTML = `<span class="warn">Launch failed: ${escape(msg)}</span>`;
+      }
       return;
     }
     const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
