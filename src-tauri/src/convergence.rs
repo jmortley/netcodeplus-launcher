@@ -79,18 +79,18 @@ fn status_for_entry(
 
 /// Debug-only preview of the Convergence card when the currently published
 /// launcher manifest has not activated the offer yet. These hashes identify
-/// Convergence 1.0.6, published from the current UT4-Convergence release. Debug installs
-/// use `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
+/// Convergence 1.0.7 from the community release. Debug installs use
+/// `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
 /// entry before downloading this URL.
 #[cfg(debug_assertions)]
 fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.6".to_string(),
-        url: "https://github.com/CounterRebel/UT4-Convergence/releases/download/convergence-v1.0.6/Convergence.zip".to_string(),
-        sha256: digest("D6B2B1B7E5948A1B44A64325E5FCA0B645573F9EFEC91BD3891EC3117229DE54"),
-        size_bytes: 544121,
+        version: "1.0.7".to_string(),
+        url: "https://github.com/CounterRebel/voicebypass-Communiy/releases/download/convergence-v1.0.7/Convergence.zip".to_string(),
+        sha256: digest("693557BF8429218AEA049098D71F5E5C15EC395A37A54FB1A3B09E4737288667"),
+        size_bytes: 544999,
         voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
         voice_relay_host: Some("45.66.136.15".to_string()),
         voice_relay_port: Some(52020),
@@ -98,7 +98,7 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
             "2333C9FB8695A9CE185D2D025E0E8B0A3ED08BE912884EF302584ADE94BE7A29",
         ),
         vivox_dll_sha256: digest(
-            "A4778414F85F3CAB4790B443918995CFEB864B36748DF5A2CE966AA36AE1412A",
+            "9951F71F7A2B28FC19802503D898942DC729A9F409418B0B0AB86B4E17876B40",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",

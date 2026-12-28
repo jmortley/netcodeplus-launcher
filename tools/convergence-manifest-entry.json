@@ -1,0 +1,17 @@
+{
+  "version": "1.0.7",
+  "url": "https://github.com/CounterRebel/voicebypass-Communiy/releases/download/convergence-v1.0.7/Convergence.zip",
+  "sha256": "693557bf8429218aea049098d71f5e5c15ec395a37a54fb1a3b09e4737288667",
+  "size_bytes": 544999,
+  "voice_service_url": "https://voice.ut4convergence.com",
+  "voice_relay_host": "45.66.136.15",
+  "voice_relay_port": 52020,
+  "version_dll_sha256": "2333c9fb8695a9ce185d2d025e0e8b0a3ed08be912884ef302584ade94be7a29",
+  "vivox_dll_sha256": "9951f71f7a2b28fc19802503d898942dc729a9f409418b0b0ab86b4e17876b40",
+  "approved_original_vivox_sha256": [
+    "d20e2c41624a0722b14df77e44b3b812120741697b3a6e37d2577416fb7b9e91"
+  ],
+  "approved_version_dll_sha256": [
+    "362679f9405b9caaedf2d7f4c7dfe20604e74d048a143ffdedabd3bb98133c74"
+  ]
+}
