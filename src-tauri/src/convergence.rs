@@ -79,7 +79,7 @@ fn status_for_entry(
 
 /// Debug-only preview of the Convergence card when the currently published
 /// launcher manifest has not activated the offer yet. These hashes identify
-/// Convergence 1.0.7 from the community release. Debug installs use
+/// Convergence 1.0.8 from the community release. Debug installs use
 /// `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require the signed manifest
 /// entry before downloading this URL.
 #[cfg(debug_assertions)]
@@ -87,18 +87,18 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
     let digest =
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
-        version: "1.0.7".to_string(),
-        url: "https://github.com/CounterRebel/voicebypass-Communiy/releases/download/convergence-v1.0.7/Convergence.zip".to_string(),
-        sha256: digest("693557BF8429218AEA049098D71F5E5C15EC395A37A54FB1A3B09E4737288667"),
-        size_bytes: 544999,
+        version: "1.0.8".to_string(),
+        url: "https://github.com/CounterRebel/voicebypass-Communiy/releases/download/convergence-v1.0.8/Convergence.zip".to_string(),
+        sha256: digest("3E065AE285D00B68FEAD00BCE37B5494C933A76883EA77174D52A21CDA62D604"),
+        size_bytes: 554699,
         voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
         voice_relay_host: Some("45.66.136.15".to_string()),
         voice_relay_port: Some(52020),
         version_dll_sha256: digest(
-            "2333C9FB8695A9CE185D2D025E0E8B0A3ED08BE912884EF302584ADE94BE7A29",
+            "6719F704F40A489CCD09BD66469EEFD2D9182D7058C184EAF7FDE3AA3B7BC25D",
         ),
         vivox_dll_sha256: digest(
-            "9951F71F7A2B28FC19802503D898942DC729A9F409418B0B0AB86B4E17876B40",
+            "17E96475A7668B9EF01D1495B786A37FA2A9009DE4787A480313CF5AF58E0F97",
         ),
         approved_original_vivox_sha256: vec![digest(
             "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
