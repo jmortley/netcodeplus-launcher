@@ -90,6 +90,9 @@ semver = { workspace = true }
 # (src/ut99.rs tests). Versions come from the workspace table.
 [dev-dependencies]
 minisign = { workspace = true }
+# Test-only: drive two session refreshes on one thread (src/auth.rs tests).
+# Already in the build through tauri; this adds no new crate.
+tokio = { workspace = true }
 tempfile = { workspace = true }
 fips205 = { workspace = true }
 rand_core = { workspace = true }
