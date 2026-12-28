@@ -222,6 +222,44 @@ pub fn parse_mask_hex(s: &str) -> Result<Option<u64>, std::num::ParseIntError> {
     Ok(Some(u64::from_str_radix(t, 16)?))
 }
 
+/// Environment variables that switch an optional game add-on on, or point it at
+/// its service. The ordinary launch never passes one on. A value found in the
+/// launcher's own environment came from the machine or the user's account (for
+/// example another installer writing it under `HKCU\Environment`), not from a
+/// choice the player made in the launcher. A launch path that offers the add-on
+/// sets these itself, on its own command.
+///
+/// The elevated launch cannot do this: Windows builds that child's environment
+/// from the user's account, not from this process.
+const ADDON_CONTROL_ENV: [&str; 4] = [
+    "NCP_CONVERGENCE_MODE",
+    "NCP_CONVERGENCE_SESSION_FILE",
+    "VIVOX_RELAY_HOST",
+    "VIVOX_RELAY_PORT",
+];
+
+/// Stop `command`'s child inheriting any of [`ADDON_CONTROL_ENV`]. Call it
+/// before adding the caller's own variables, so a value the caller passes on
+/// purpose still reaches the child.
+fn drop_addon_env(command: &mut std::process::Command) {
+    for name in ADDON_CONTROL_ENV {
+        command.env_remove(name);
+    }
+}
+
+/// The command for a direct (not through Wine) game start: the working
+/// directory is the executable's folder, and `env` is added on top of the
+/// inherited environment less [`ADDON_CONTROL_ENV`].
+fn game_command(exe: &Path, args: &[String], env: &[(String, String)]) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    drop_addon_env(&mut command);
+    command
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(exe.parent().unwrap_or(exe));
+    command
+}
+
 /// Launch the game. The working directory is set to the executable's
 /// folder (UE4 resolves some relative paths against cwd, and the bat
 /// `cd`s there first). Priority is applied at creation; affinity, when
@@ -244,7 +282,6 @@ pub fn launch(
     env: &[(String, String)],
 ) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    use std::process::Command;
 
     // HIGH_PRIORITY_CLASS / REALTIME_PRIORITY_CLASS (winbase.h) — passed as a
     // creation flag so the game starts at the chosen priority: the safe
@@ -255,12 +292,7 @@ pub fn launch(
     const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
     const REALTIME_PRIORITY_CLASS: u32 = 0x0000_0100;
 
-    let cwd = exe.parent().unwrap_or(exe);
-    let mut command = Command::new(exe);
-    command
-        .args(args)
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .current_dir(cwd);
+    let mut command = game_command(exe, args, env);
     match opts.priority {
         Priority::High => {
             command.creation_flags(HIGH_PRIORITY_CLASS);
@@ -321,18 +353,11 @@ pub fn launch(
     linux: Option<&LinuxLaunchSettings>,
     env: &[(String, String)],
 ) -> std::io::Result<()> {
-    use std::process::Command;
-
     if let Some(plan) = resolve_wine_launch(exe, args, linux) {
         spawn_wine(&plan, env)?;
     } else {
         // No prefix anywhere (not a Wine setup, or a genuine native build/test).
-        let cwd = exe.parent().unwrap_or(exe);
-        Command::new(exe)
-            .args(args)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            .current_dir(cwd)
-            .spawn()?;
+        game_command(exe, args, env).spawn()?;
     }
     Ok(())
 }
@@ -382,6 +407,7 @@ fn spawn_wine(plan: &crate::linux::WineLaunch, extra: &[(String, String)]) -> st
         c.arg(&plan.program);
         c
     };
+    drop_addon_env(&mut command);
     command
         .args(&plan.args)
         .env("WINEPREFIX", &plan.wineprefix)
@@ -406,6 +432,55 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// What `command` will do with `name` in the child: `None` when it is left
+    /// to inheritance, `Some(None)` when removed, `Some(Some(v))` when set.
+    fn child_env(command: &std::process::Command, name: &str) -> Option<Option<String>> {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn the_game_never_inherits_an_add_on_switch() {
+        let command = game_command(Path::new("game.exe"), &[], &[]);
+        for name in ADDON_CONTROL_ENV {
+            assert_eq!(child_env(&command, name), Some(None), "{name}");
+        }
+        // Everything else is still inherited.
+        assert_eq!(child_env(&command, "PATH"), None);
+    }
+
+    #[test]
+    fn a_variable_the_caller_passes_still_reaches_the_game() {
+        let env = [
+            ("NCP_AUTH_PASSWORD".to_string(), "code".to_string()),
+            ("NCP_CONVERGENCE_MODE".to_string(), "session".to_string()),
+        ];
+        let command = game_command(Path::new("game.exe"), &[], &env);
+        assert_eq!(
+            child_env(&command, "NCP_AUTH_PASSWORD"),
+            Some(Some("code".to_string()))
+        );
+        assert_eq!(
+            child_env(&command, "NCP_CONVERGENCE_MODE"),
+            Some(Some("session".to_string()))
+        );
+        assert_eq!(child_env(&command, "VIVOX_RELAY_HOST"), Some(None));
+    }
+
+    #[test]
+    fn dropping_add_on_switches_touches_nothing_else() {
+        let mut command = std::process::Command::new("wine");
+        command.env("WINEPREFIX", "/prefix");
+        drop_addon_env(&mut command);
+        assert_eq!(command.get_envs().count(), ADDON_CONTROL_ENV.len() + 1);
+        assert_eq!(
+            child_env(&command, "WINEPREFIX"),
+            Some(Some("/prefix".to_string()))
+        );
     }
 
     #[test]
