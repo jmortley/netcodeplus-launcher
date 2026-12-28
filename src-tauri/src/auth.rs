@@ -44,9 +44,19 @@ const RESP_MAX: u64 = 64 * 1024;
 const RELOGIN: &str = "RELOGIN_REQUIRED";
 
 /// Serialises every use of the stored refresh token.
+///
+/// The master server rotates the refresh token each time it is used. Two
+/// refreshes that start from the same stored token therefore cannot both
+/// succeed: the second is answered with a 4xx, which this module treats as a
+/// dead session and signs the player out. Without this lock a roster name
+/// lookup racing a Play click (or a cold-start `ncp://` connect) could do
+/// exactly that. Held only while the token is read, traded and stored again.
 static SESSION_LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
-/// Longest a token request may take while [`SESSION_LOCK`] is held.
+/// Longest a token request may take. It runs while [`SESSION_LOCK`] is held, and
+/// the default client allows 30 minutes (it is sized for downloads), so without
+/// this a stalled request would keep every later sign-in, launch and name
+/// lookup waiting behind it.
 const TOKEN_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Subset of the OAuth token response we consume. Unknown fields are ignored.
@@ -149,6 +159,12 @@ async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> 
     .await
 }
 
+/// Trade the stored refresh token for an access token and store the rotated
+/// refresh token. `load`, `post`, `store` and `clear` are the keyring and the
+/// token endpoint; they are parameters so the tests can stand in for both.
+///
+/// Returns [`RELOGIN`] when there is no stored token, when the server rejects
+/// it, or when it answers without an access token.
 async fn rotate_refresh<Post, PostFuture>(
     load: impl FnOnce() -> Result<Option<String>, String>,
     post: Post,
@@ -162,6 +178,11 @@ where
     let refresh = load()?.ok_or_else(|| RELOGIN.to_string())?;
     let body = post(refresh).await.map_err(|e| match e {
         ncp_net::NetError::HttpStatus { status, .. } if (400..500).contains(&status) => {
+            // The server REJECTED this refresh token, so it is dead rather than
+            // merely absent. Drop it now: `ut4_auth_status` derives `logged_in`
+            // from token presence alone, so leaving it on file keeps the Home
+            // card reporting "signed in as X" while every token-backed action
+            // fails, and the next status poll overwrites any local correction.
             clear();
             RELOGIN.to_string()
         }
@@ -172,12 +193,18 @@ where
     if tok.access_token.is_empty() {
         return Err(RELOGIN.to_string());
     }
+    // Rotate the stored refresh token (best-effort — a stale one just forces a
+    // re-login next time).
     if !tok.refresh_token.is_empty() {
         let _ = store(&tok.refresh_token);
     }
     Ok(tok)
 }
 
+/// Refresh the session for a token-backed action. The only place the stored
+/// refresh token is spent; [`SESSION_LOCK`] is released as soon as the rotated
+/// token is stored, so whatever the caller does with the access token (minting
+/// an exchange code, a name lookup) never holds up another refresh.
 async fn refresh_session() -> Result<TokenResponse, String> {
     let _session = SESSION_LOCK.lock().await;
     rotate_refresh(
@@ -236,13 +263,14 @@ pub async fn ut4_login(
         return Err("Enter your UT4 username and password.".into());
     }
 
-    // A refresh still in flight must finish before this sign-in replaces the
-    // stored token.
+    // A refresh still in flight must finish (and store its rotated token)
+    // before this sign-in replaces the stored token, not after.
     let _session = SESSION_LOCK.lock().await;
 
     // Was a session already active? Captured before `store_refresh` overwrites
     // the keyring, so we can warn below about replacing a *different* account.
     let was_logged_in = load_refresh().unwrap_or(None).is_some();
+
     let body = post_token(&[
         ("grant_type", "password"),
         ("username", &username),
@@ -329,6 +357,8 @@ pub fn ut4_auth_status(app: tauri::AppHandle) -> Result<Ut4Auth, String> {
 /// Sign out: delete the stored refresh token and clear the cached account info.
 #[tauri::command]
 pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
+    // Wait out a refresh in flight: it would otherwise store its rotated token
+    // after this delete and leave the player signed in.
     let _session = SESSION_LOCK.lock().await;
     clear_refresh();
     let path = state_path(&app)?;
@@ -351,6 +381,7 @@ pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, String> {
     let tok = refresh_session().await?;
+
     let exchange_code = mint_exchange(&tok.access_token).await?;
 
     let st = ncp_host::state::read(&state_path(&app)?)
@@ -367,7 +398,7 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
     })
 }
 
-/// Opt-in-only preparation.
+/// Prepare distinct voice-enrollment and game credentials from one refreshed session.
 #[cfg(windows)]
 pub(crate) async fn prepare_voice_launch(
     app: &tauri::AppHandle,
@@ -502,4 +533,124 @@ pub async fn resolve_player_names(ids: Vec<String>) -> Result<Vec<PlayerName>, S
             name: a.display_name,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod session_refresh_tests {
+    use super::{rotate_refresh, RELOGIN, SESSION_LOCK};
+    use std::cell::{Cell, RefCell};
+
+    /// A keyring and a token endpoint that rotates the refresh token on every
+    /// use and rejects any token but the current one, as the master server does.
+    struct World {
+        stored: RefCell<Option<String>>,
+        server: Cell<u32>,
+        cleared: Cell<bool>,
+        store_fails: Cell<bool>,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                stored: RefCell::new(Some("0".to_string())),
+                server: Cell::new(0),
+                cleared: Cell::new(false),
+                store_fails: Cell::new(false),
+            }
+        }
+
+        async fn refresh(&self) -> Result<String, String> {
+            rotate_refresh(
+                || Ok(self.stored.borrow().clone()),
+                |token| async move {
+                    // The request is on the wire: another task may run now.
+                    tokio::task::yield_now().await;
+                    if token != self.server.get().to_string() {
+                        return Err(ncp_net::NetError::HttpStatus {
+                            url: "token".to_string(),
+                            status: 400,
+                        });
+                    }
+                    self.server.set(self.server.get() + 1);
+                    Ok(format!(
+                        r#"{{"access_token":"access-{0}","refresh_token":"{0}"}}"#,
+                        self.server.get()
+                    ))
+                },
+                |token| {
+                    if self.store_fails.get() {
+                        return Err("keyring unavailable".to_string());
+                    }
+                    *self.stored.borrow_mut() = Some(token.to_string());
+                    Ok(())
+                },
+                || {
+                    self.cleared.set(true);
+                    *self.stored.borrow_mut() = None;
+                },
+            )
+            .await
+            .map(|tok| tok.access_token)
+        }
+
+        async fn locked_refresh(&self) -> Result<String, String> {
+            let _session = SESSION_LOCK.lock().await;
+            self.refresh().await
+        }
+    }
+
+    /// Control: without the lock the race is real. Both refreshes read token 0,
+    /// the server accepts one and rejects the other, and the loser signs the
+    /// player out. If this ever stops failing that way, the test below proves
+    /// nothing. (`join!` does not promise which of the two resumes first.)
+    #[tokio::test(flavor = "current_thread")]
+    async fn unlocked_concurrent_refreshes_sign_the_player_out() {
+        let world = World::new();
+        let (first, second) = tokio::join!(world.refresh(), world.refresh());
+        let mut results = [first, second];
+        results.sort();
+        assert_eq!(
+            results,
+            [Ok("access-1".to_string()), Err(RELOGIN.to_string())]
+        );
+        assert!(world.cleared.get());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn locked_concurrent_refreshes_both_succeed() {
+        let world = World::new();
+        let (first, second) = tokio::join!(world.locked_refresh(), world.locked_refresh());
+        let mut results = [first, second];
+        results.sort();
+        assert_eq!(
+            results,
+            [Ok("access-1".to_string()), Ok("access-2".to_string())]
+        );
+        assert!(!world.cleared.get());
+        assert_eq!(world.stored.borrow().as_deref(), Some("2"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_keyring_write_failure_does_not_fail_the_refresh() {
+        let world = World::new();
+        world.store_fails.set(true);
+        assert_eq!(world.refresh().await.as_deref(), Ok("access-1"));
+        assert!(!world.cleared.get());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn no_stored_token_and_an_empty_access_token_ask_for_a_new_sign_in() {
+        let world = World::new();
+        *world.stored.borrow_mut() = None;
+        assert_eq!(world.refresh().await, Err(RELOGIN.to_string()));
+
+        let answer = rotate_refresh(
+            || Ok(Some("0".to_string())),
+            |_| async { Ok(r#"{"access_token":"","refresh_token":"1"}"#.to_string()) },
+            |_| panic!("an answer without an access token must not be stored"),
+            || panic!("an answer without an access token is not a rejection"),
+        )
+        .await;
+        assert_eq!(answer.map(|tok| tok.access_token), Err(RELOGIN.to_string()));
+    }
 }
