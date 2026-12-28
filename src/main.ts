@@ -6129,7 +6129,7 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
         state.convergenceVoice ? " checked" : ""
       }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (unsupported DLL)"}</label>
-      <div class="src">${status.session_mode_supported ? "When enabled, the launcher verifies the live ticket-service configuration, then enrolls a short-lived voice ticket for this game session. Any verification or enrollment failure launches normally without managed voice." : "This installed DLL is not approved for isolated launcher sessions. The game still launches normally; a previously configured Convergence DLL may connect on its own."}</div>
+      <div class="src">${status.session_mode_supported ? "When enabled, the launcher verifies the live ticket-service configuration, then enrolls a short-lived voice ticket for this game session. Any verification or enrollment failure launches normally without managed voice." : "This installed DLL is not approved for isolated launcher sessions. The game still launches normally without managed voice; the launcher does not set the Convergence mode variables for this launch, and the DLL treats that as disabled."}</div>
       <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
       <div id="convergence-status" class="launch-status"></div>
     </div>`;
