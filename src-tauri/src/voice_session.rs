@@ -3,11 +3,17 @@
 //! Activation requires verified service configuration and an approved DLL
 //! identified by a verified signed offer and installation.
 
+#[cfg(any(windows, test))]
 const MAGIC: &[u8; 8] = b"NCPVOICE";
+#[cfg(any(windows, test))]
 const FORMAT_VERSION: u8 = 1;
+#[cfg(any(windows, test))]
 const TICKET_LENGTH: usize = 57;
+#[cfg(any(windows, test))]
 const TICKET_VERSION: u8 = 1;
+#[cfg(any(windows, test))]
 const KEY_LENGTH: usize = 32;
+#[cfg(any(windows, test))]
 pub(crate) const BLOB_LENGTH: usize = MAGIC.len() + 1 + TICKET_LENGTH + KEY_LENGTH;
 #[cfg(any(windows, test))]
 const EXPECTED_OAUTH_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
@@ -192,6 +198,7 @@ where
     prepare_codes(&access_token, mint, enroll).await
 }
 
+#[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CredentialError {
     InvalidTicket,
@@ -271,6 +278,7 @@ pub(crate) async fn enroll(
 /// Encodes the agreed CurrentUser-DPAPI plaintext after verifying the account
 /// and expiry encoded in the service response. Authenticity is verified by the
 /// relay; this parser does not claim to verify the ticket's signature.
+#[cfg(any(windows, test))]
 pub(crate) fn encode(
     ticket: &[u8],
     relay_key: &[u8],
