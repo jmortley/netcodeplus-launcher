@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { confirm, message, open } from "@tauri-apps/plugin-dialog";
+import { finishVoiceWarning, tryVerifiedVoiceLaunch, warnIfVoiceUnavailable, windowActionForVoiceWarning } from "./voice-fallback";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import {
   isPermissionGranted,
@@ -169,6 +170,15 @@ interface AffinityPreset {
   mask_hex: string;
 }
 
+interface ConvergenceStatus {
+  offered: boolean;
+  version: string | null;
+  installed: boolean | null;
+  restorable: boolean;
+  preview: boolean;
+  session_mode_supported: boolean;
+}
+
 interface LauncherState {
   install_path: string | null;
   launch_profile_label: string | null;
@@ -177,6 +187,7 @@ interface LauncherState {
   launch_window_action: string;
   launch_windowed?: boolean;
   launch_dx12?: boolean;
+  convergence_voice_enabled?: boolean;
   ut4stats_playerid: string | null;
   ut4stats_playername: string | null;
   launcher_token: string | null;
@@ -467,6 +478,8 @@ const state = {
   // Start the game on the DirectX 12 renderer (default OFF; mirrors launch_dx12).
   // Added by the backend as -dx12, the same way as the windowed switch.
   launchDx12: false,
+  // Legacy opt-in is retained so users are warned while voice is unavailable.
+  convergenceVoice: false,
   linkedId: null as string | null,
   linkedName: null as string | null,
   launcherToken: null as string | null,
@@ -2746,6 +2759,23 @@ function persist() {
   }).catch((err) => console.error("save_launch_prefs failed:", err));
 }
 
+async function showVoiceWarning(text: string): Promise<void> {
+  await message(text, { title: "Convergence voice unavailable", kind: "warning" });
+}
+
+type VoiceLaunchOutcome = { warning: string | null; deferred_window_action: string | null };
+async function tryVoiceLaunch(root: string, args: string[]): Promise<VoiceLaunchOutcome | null> {
+  return tryVerifiedVoiceLaunch(
+    state.convergenceVoice,
+    platformOs === "windows",
+    () => invoke<boolean>("voice_launch_supported", { root }),
+    () => invoke<VoiceLaunchOutcome>("launch_game_with_voice", {
+      root, args, priority: state.priority, affinityMaskHex: state.affinityHex || null,
+      windowAction: state.launchWindowAction,
+    }),
+  );
+}
+
 // `aimTrainer` (the hero's AIM TRAINER button) adds -ncpaimtrain: NetcodePlus waits
 // for sign-in and the cloud profile exactly as it does for a Join, then opens its
 // local aim practice from the main menu.
@@ -2822,6 +2852,27 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
   const status = document.getElementById("launch-status")!;
 
   status.textContent = "Launching…";
+  try {
+    const voice = await tryVoiceLaunch(di.install.root, [...profile.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])]);
+    if (voice) {
+      persist();
+      status.innerHTML = `<span class="ok">Launched: ${escape(profile.label)}</span>${voice.warning ? `<div class="warn">${escape(voice.warning)}</div>` : ""}`;
+      if (voice.warning) await finishVoiceWarning(voice.warning, showVoiceWarning, () => invoke("finish_voice_window_action", { windowAction: voice.deferred_window_action ?? "none" }));
+      return;
+    }
+  } catch (err) {
+    if (handleReloginError(err, null)) return;
+    if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
+    const msg = String(err);
+    if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
+      status.innerHTML = `<span class="warn">Launch failed: Windows says the game needs administrator. It's likely set to "Run as administrator" — use the notice above to clear that flag (recommended), or launch as admin.</span>`;
+      void renderAdminWarning();
+    } else {
+      status.innerHTML = `<span class="warn">Launch failed: ${escape(msg)}</span>`;
+    }
+    return;
+  }
+  const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
   let auth: Ut4AuthLaunch;
   try {
     auth = await ut4AuthArgs(di.install.root);
@@ -2836,7 +2887,7 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
       args: [...profile.args, ...auth.args, ...(opts.aimTrainer ? ["-ncpaimtrain"] : [])],
       priority: state.priority,
       affinityMaskHex: state.affinityHex || null,
-      windowAction: state.launchWindowAction,
+      windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
       env: auth.env,
     });
     persist();
@@ -2845,7 +2896,7 @@ async function launch(opts: { aimTrainer?: boolean } = {}) {
       state.priority === "real_time" ? "real-time" : state.priority,
     )} priority${state.affinityHex ? `, affinity ${escape(state.affinityHex)}` : ""}${
       state.launchWindowed ? ", windowed" : ""
-    }${state.launchDx12 ? ", DirectX 12" : ""})${aimNote}</span>`;
+    }${state.launchDx12 ? ", DirectX 12" : ""})${aimNote}</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
   } catch (err) {
     if (handleShadowBlock(err, status, di.install.executable, () => void launch(opts))) return;
     const msg = String(err);
@@ -2924,6 +2975,7 @@ async function doLaunchElevated(): Promise<void> {
   const profile =
     di.profiles.find((p) => p.label === state.profileLabel) ?? di.profiles[selectedProfileIndex(di)];
   const status = document.getElementById("admin-warn-status");
+  const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
   let auth: Ut4AuthLaunch;
   try {
     // No root argument on purpose: an elevated launch is created by the UAC
@@ -2941,9 +2993,9 @@ async function doLaunchElevated(): Promise<void> {
       // — the backend resolves the executable itself (defense-in-depth).
       root: di.install.root,
       args: [...profile.args, ...auth.args],
-      windowAction: state.launchWindowAction,
+      windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
     });
-    if (status) status.innerHTML = `<span class="ok">Launching as administrator…</span>`;
+    if (status) status.innerHTML = `<span class="ok">Launching as administrator…</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
   } catch (err) {
     if (handleShadowBlock(err, status, di.install.executable, () => void doLaunchElevated()))
       return;
@@ -3408,6 +3460,7 @@ function applyPrefs(prefs: LauncherState) {
       : "minimize";
   state.launchWindowed = prefs.launch_windowed ?? false;
   state.launchDx12 = prefs.launch_dx12 ?? false;
+  state.convergenceVoice = prefs.convergence_voice_enabled ?? false;
   state.profileLabel = prefs.launch_profile_label;
   state.linkedId = prefs.ut4stats_playerid;
   state.linkedName = prefs.ut4stats_playername;
@@ -4114,6 +4167,26 @@ async function connectToNow(server: string, password: string, status: HTMLElemen
   const connectUrl = password ? `${server}?Password=${password}` : server;
   // The actual launch: resolve auth args, attach -ncpconnect, spawn the game.
   const doLaunch = async () => {
+    try {
+      const voice = await tryVoiceLaunch(di.install.root, [...profile.args, `-ncpconnect=${connectUrl}`]);
+      if (voice) {
+        if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>${voice.warning ? `<div class="warn">${escape(voice.warning)}</div>` : ""}`;
+        if (voice.warning) await finishVoiceWarning(voice.warning, showVoiceWarning, () => invoke("finish_voice_window_action", { windowAction: voice.deferred_window_action ?? "none" }));
+        return;
+      }
+    } catch (err) {
+      if (handleReloginError(err, status)) return;
+      if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
+      const msg = String(err);
+      if (msg.includes("740") || msg.toLowerCase().includes("elevation")) {
+        if (status) status.innerHTML = `<span class="warn">Launch failed: Windows says the game needs administrator. It's likely set to "Run as administrator" — use the notice above to clear that flag (recommended), or launch as admin.</span>`;
+        void renderAdminWarning();
+      } else if (status) {
+        status.innerHTML = `<span class="warn">Launch failed: ${escape(msg)}</span>`;
+      }
+      return;
+    }
+    const voiceWarning = warnIfVoiceUnavailable(state.convergenceVoice, showVoiceWarning);
     let auth: Ut4AuthLaunch;
     try {
       auth = await ut4AuthArgs(di.install.root);
@@ -4130,10 +4203,10 @@ async function connectToNow(server: string, password: string, status: HTMLElemen
         args,
         priority: state.priority,
         affinityMaskHex: state.affinityHex || null,
-        windowAction: state.launchWindowAction,
+        windowAction: windowActionForVoiceWarning(state.launchWindowAction, voiceWarning),
         env: auth.env,
       });
-      if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>`;
+      if (status) status.innerHTML = `<span class="ok">Launched — connecting to ${escape(server)}…</span>${voiceWarning ? `<div class="warn">${escape(voiceWarning)}</div>` : ""}`;
     } catch (err) {
       if (handleShadowBlock(err, status, di.install.executable, () => void doLaunch())) return;
       if (status) status.innerHTML = `<span class="warn">Launch failed: ${escape(String(err))}</span>`;
@@ -6088,6 +6161,7 @@ async function renderAddons(): Promise<void> {
   }
   panel.innerHTML = `
     ${addons}
+    <div id="convergence-section"></div>
     <div id="anticheat-section"></div>
     <div id="editor-install-section"></div>`;
   if (root) {
@@ -6101,6 +6175,7 @@ async function renderAddons(): Promise<void> {
       .getElementById("get-openal-manual")
       ?.addEventListener("click", () => openExternal("https://github.com/main-exe/UT4-OpenAL/"));
     if (!hasOpenal && platformOs === "windows") void upgradeOpenalSection(root);
+    if (platformOs === "windows") void upgradeConvergenceSection(root);
     // Dormant until a signed manifest carries the anticheat block (Phase 3).
     // Offered on every platform: a Linux install is the Win64 game in a
     // Wine/Proton prefix, so the Win64 UT4AC module installs and loads there
@@ -6109,6 +6184,163 @@ async function renderAddons(): Promise<void> {
     void upgradeAnticheatSection(root);
   }
   void renderEditorInstall();
+}
+
+async function upgradeConvergenceSection(root: string): Promise<void> {
+  const section = document.getElementById("convergence-section");
+  if (!section) return;
+  let status: ConvergenceStatus;
+  try {
+    status = await invoke<ConvergenceStatus>("convergence_status", { root });
+  } catch (err) {
+    console.error("convergence_status failed:", err);
+    section.innerHTML = "";
+    return;
+  }
+  if (!status.offered && !status.restorable) {
+    section.innerHTML = "";
+    return;
+  }
+  const version = status.version ? ` ${escape(status.version)}` : "";
+  if (!status.installed) {
+    const stale = status.restorable;
+    section.innerHTML = `
+      <div class="game-install">
+        <div><strong>Convergence: voice and game enhancements${version}</strong> — ${stale ? "an existing installation needs to be restored before this offer can be installed." : "optional community voice chat and an in-game speaking overlay with player names and team colors."}</div>
+        <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
+        ${stale ? '<div class="warn">The installed Convergence version no longer matches the current signed offer. Restore the previous DLLs first; after that, this card will offer the current version.</div>' : '<div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>'}
+        <div class="game-install-actions">${!stale && status.offered ? '<button id="convergence-install" type="button">Download &amp; install</button>' : ""}${stale && status.offered ? '<button id="convergence-update" type="button">Update to current offer</button>' : ""}${stale ? '<button id="convergence-uninstall" type="button" class="link-btn">Restore previous DLLs</button>' : ""}</div>
+        ${stale ? `<label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${state.convergenceVoice ? " checked" : ""} /> Request Convergence voice (currently unavailable)</label>` : ""}
+        <div id="convergence-status" class="launch-status"></div>
+      </div>`;
+    document
+      .getElementById("convergence-install")
+      ?.addEventListener("click", () => void doConvergenceInstall(root));
+    document
+      .getElementById("convergence-update")
+      ?.addEventListener("click", () => void doConvergenceUpdate(root));
+    document
+      .getElementById("convergence-uninstall")
+      ?.addEventListener("click", () => void doConvergenceUninstall(root));
+    wireConvergenceVoiceToggle(status);
+    return;
+  }
+  section.innerHTML = `
+    <div class="game-install">
+      <div><strong>Convergence: voice and game enhancements${version}</strong> ${status.preview ? '<span class="warn">Local preview only — not a signed install; Play requires a signed offer and installation evidence.</span>' : '<span class="ok">✓ signed install verified</span>'}</div>
+      <div class="src">Community voice chat and an in-game speaking overlay with player names and team colors are installed together.</div>
+      <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
+        state.convergenceVoice ? " checked" : ""
+      }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (unsupported DLL)"}</label>
+      <div class="src">${status.session_mode_supported ? "When enabled, the launcher verifies the live ticket-service configuration, then enrolls a short-lived voice ticket for this game session. Any verification or enrollment failure launches normally without managed voice." : "This installed DLL is not approved for isolated launcher sessions. The game still launches normally without managed voice; the launcher does not set the Convergence mode variables for this launch, and the DLL treats that as disabled."}</div>
+      <div class="game-install-actions"><button id="convergence-uninstall" type="button" class="link-btn">Uninstall / restore previous DLLs</button></div>
+      <div id="convergence-status" class="launch-status"></div>
+    </div>`;
+  document
+    .getElementById("convergence-uninstall")
+    ?.addEventListener("click", () => void doConvergenceUninstall(root));
+  wireConvergenceVoiceToggle(status);
+}
+
+function wireConvergenceVoiceToggle(status: ConvergenceStatus): void {
+  const toggle = document.getElementById("convergence-voice-enabled") as HTMLInputElement | null;
+  toggle?.addEventListener("change", async () => {
+    const enabled = toggle.checked;
+    const message = document.getElementById("convergence-status");
+    toggle.disabled = true;
+    try {
+      await invoke("set_convergence_voice_enabled", { enabled });
+      state.convergenceVoice = enabled;
+      if (message)
+        message.innerHTML = enabled
+          ? `<span class="src">${status.session_mode_supported ? "Voice requested for future game launches." : "Voice remains unavailable until a compatible signed offer is installed."}</span>`
+          : `<span class="src">Convergence voice disabled; launches use the normal path.</span>`;
+    } catch (err) {
+      toggle.checked = state.convergenceVoice;
+      if (message) message.innerHTML = `<span class="warn">Could not save preference: ${escape(String(err))}</span>`;
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+}
+
+async function doConvergenceUpdate(root: string): Promise<void> {
+  const ok = await confirm(
+    "Update Convergence? The launcher will restore the previous DLLs, then download and verify the current signed offer. UT4 must be closed during the update.",
+    { title: "Update Convergence", kind: "warning", okLabel: "Update", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const section = document.getElementById("convergence-section");
+  if (section) section.innerHTML = '<div class="game-install"><div class="src">Restoring the previous DLLs before updating Convergence…</div></div>';
+  try {
+    await invoke("convergence_restore", { root });
+    await invoke("convergence_install", { root, consent: true });
+    await upgradeConvergenceSection(root);
+    const status = document.getElementById("convergence-status");
+    if (status) status.innerHTML = `<span class="ok">Convergence updated to the current signed offer.</span>`;
+  } catch (err) {
+    await upgradeConvergenceSection(root);
+    const status = document.getElementById("convergence-status");
+    if (status) {
+      status.innerHTML = `<span class="warn">Convergence update failed after restore: ${escape(String(err))}</span>`;
+    } else if (section) {
+      section.innerHTML = `<div class="game-install"><div class="warn">Convergence update failed after restore: ${escape(String(err))}</div></div>`;
+    }
+    console.error("convergence update failed:", err);
+  }
+}
+
+async function doConvergenceInstall(root: string): Promise<void> {
+  const ok = await confirm(
+    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. Managed voice remains opt-in and verifies the ticket service before each voice launch. UT4 must be closed during install.",
+    { title: "Install Convergence", kind: "warning", okLabel: "Download & install", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const status = document.getElementById("convergence-status");
+  if (status) status.innerHTML = `<span class="src">Downloading, verifying, and installing Convergence…</span>`;
+  try {
+    await invoke("convergence_install", { root, consent: true });
+    await upgradeConvergenceSection(root);
+    const s2 = document.getElementById("convergence-status");
+    if (s2) s2.innerHTML = `<span class="ok">Convergence downloaded and installed.</span>`;
+  } catch (err) {
+    if (status) status.innerHTML = `<span class="warn">${escape(String(err))}</span>`;
+    console.error("convergence_install failed:", err);
+  }
+}
+
+async function doConvergenceUninstall(root: string): Promise<void> {
+  const ok = await confirm(
+    "Uninstall Convergence? The previous Vivox SDK and any previous version DLL are restored, and Convergence voice launches turn off automatically. UT4 must be closed during restore.",
+    { title: "Uninstall Convergence", kind: "warning", okLabel: "Uninstall", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  const status = document.getElementById("convergence-status");
+  if (status) status.innerHTML = `<span class="src">Restoring previous DLLs…</span>`;
+  try {
+    await invoke("convergence_restore", { root });
+    if (state.convergenceVoice) {
+      try {
+        await invoke("set_convergence_voice_enabled", { enabled: false });
+        state.convergenceVoice = false;
+      } catch (err) {
+        if (status) status.innerHTML = `<span class="warn">Previous DLLs were restored, but the voice preference could not be saved: ${escape(String(err))}. Disable Convergence voice before launching.</span>`;
+        console.error("set_convergence_voice_enabled failed after restore:", err);
+        return;
+      }
+    }
+    await upgradeConvergenceSection(root);
+    const s2 = document.getElementById("convergence-status");
+    if (s2) {
+      s2.innerHTML = `<span class="ok">Convergence removed; previous DLLs restored.</span>`;
+    } else {
+      const section = document.getElementById("convergence-section");
+      if (section) section.insertAdjacentHTML("beforeend", `<div class="ok">Convergence removed; previous DLLs restored.</div>`);
+    }
+  } catch (err) {
+    if (status) status.innerHTML = `<span class="warn">${escape(String(err))}</span>`;
+    console.error("convergence_restore failed:", err);
+  }
 }
 
 // Swap the manual OpenAL fallback for the one-click installer once the signed

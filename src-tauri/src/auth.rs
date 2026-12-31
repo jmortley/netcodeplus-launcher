@@ -459,6 +459,51 @@ pub async fn ut4_prepare_launch(app: tauri::AppHandle) -> Result<Ut4LaunchAuth, 
     })
 }
 
+/// Prepare distinct voice-enrollment and game credentials from one refreshed session.
+#[cfg(windows)]
+pub(crate) async fn prepare_voice_launch(
+    app: &tauri::AppHandle,
+    service_url: &str,
+) -> Result<
+    (
+        Ut4LaunchAuth,
+        Result<[u8; crate::voice_session::BLOB_LENGTH], crate::voice_session::EnrollmentError>,
+    ),
+    String,
+> {
+    let tok = refresh_session().await?;
+    let st = ncp_host::state::read(&state_path(app)?)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let username = st.ut4_username.ok_or_else(|| RELOGIN.to_string())?;
+    let account_id = st.ut4_account_id.unwrap_or_default();
+    let account = crate::voice_session::decode_hex::<16>(&account_id);
+    let (exchange_code, credentials) = match account {
+        Some(account) => {
+            crate::voice_session::prepare_codes(
+                &tok.access_token,
+                |access_token| async move { mint_exchange(&access_token).await },
+                |enrollment_code| async move {
+                    crate::voice_session::enroll(service_url, &enrollment_code, &account).await
+                },
+            )
+            .await?
+        }
+        None => (
+            mint_exchange(&tok.access_token).await?,
+            Err(crate::voice_session::EnrollmentError::AccountUnavailable),
+        ),
+    };
+    Ok((
+        Ut4LaunchAuth {
+            username,
+            exchange_code,
+            account_id,
+        },
+        credentials,
+    ))
+}
+
 /// Whether the NetcodePlus build installed at `root` accepts the exchange code
 /// through the environment instead of `-AUTH_PASSWORD`.
 ///

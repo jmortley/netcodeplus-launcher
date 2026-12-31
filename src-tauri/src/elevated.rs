@@ -115,7 +115,7 @@ const APP_IDENTIFIER: &str = "org.netcodeplus.launcher";
 /// could still lower the floor — that is a broader limitation of where the
 /// floor lives, not specific to this path; the floor is primarily a defense
 /// against network replay, where the worker is not the attack surface.)
-fn persisted_replay_floor() -> u64 {
+pub(crate) fn persisted_replay_floor() -> u64 {
     std::env::var_os("APPDATA")
         .map(|appdata| {
             std::path::PathBuf::from(appdata)

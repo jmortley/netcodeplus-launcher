@@ -1,0 +1,17 @@
+{
+  "version": "1.0.11",
+  "url": "https://github.com/jmortley/netcodeplus-launcher/releases/download/convergence-1.0.11/Convergence.zip",
+  "sha256": "2d42492d2dae326e63b0245c55981b8df1081c0dac9a882e9c7412ba4177a31c",
+  "size_bytes": 542295,
+  "voice_service_url": "https://voice.ut4convergence.com",
+  "voice_relay_host": "45.66.136.15",
+  "voice_relay_port": 52020,
+  "version_dll_sha256": "da03a3a1f62913369939a7e58a8bf3330238987ca7122194732ba77d25bd73aa",
+  "vivox_dll_sha256": "157743e125f8dec36cb645c66295dcbb01feb8a864ac28c3266a6ea2c587970c",
+  "approved_original_vivox_sha256": [
+    "d20e2c41624a0722b14df77e44b3b812120741697b3a6e37d2577416fb7b9e91"
+  ],
+  "approved_version_dll_sha256": [
+    "362679f9405b9caaedf2d7f4c7dfe20604e74d048a143ffdedabd3bb98133c74"
+  ]
+}
