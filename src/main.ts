@@ -2386,8 +2386,6 @@ function renderDashFriends(): void {
   };
 
   refresh.addEventListener("click", () => void load());
-  // Load automatically once signed in, instead of waiting for a manual click.
-  void load();
 }
 
 // Settings tab (sidebar): power-user knobs — install selection, launch profile,
@@ -3015,8 +3013,8 @@ function ut4AccountHtml(): string {
       <span class="ok">UT4: signed in as <strong>${escape(a.display_name ?? a.username ?? "player")}</strong></span>
       &nbsp;·&nbsp;<button id="ut4-logout" type="button" class="link-btn">log out</button>
       <div class="dash-friends">
-        <h4>Friends <button id="ut4-friends-refresh" type="button" class="link-btn">Refresh</button></h4>
-        <div id="ut4-friends-list" aria-live="polite">Loading friends…</div>
+        <h4>Friends <button id="ut4-friends-refresh" type="button" class="link-btn">Load / refresh</button></h4>
+        <div id="ut4-friends-list" aria-live="polite">Open the friends list to load it.</div>
         <div id="ut4-friends-status" aria-live="polite"></div>
       </div>
     </div>`;
