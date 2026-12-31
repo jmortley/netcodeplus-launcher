@@ -179,7 +179,7 @@ fn shadow_install_root(executable: &Path) -> Option<std::path::PathBuf> {
 ///   full findings JSON — never a generic "module could not be loaded".
 /// * Otherwise returns the sanitised child `PATH` (other installs' directories
 ///   stripped), or `None` when the inherited PATH is already clean.
-fn shadow_gate(executable: &Path) -> Result<Option<std::ffi::OsString>, String> {
+pub(crate) fn shadow_gate(executable: &Path) -> Result<Option<std::ffi::OsString>, String> {
     let Some(root) = shadow_install_root(executable) else {
         return Ok(None);
     };
@@ -571,6 +571,18 @@ pub fn set_launch_dx12(app: tauri::AppHandle, enabled: bool) -> Result<(), Strin
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
     state.launch_dx12 = enabled;
+    ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
+}
+
+/// Persist the Convergence voice preference. An enabled preference requests
+/// managed voice on future launches when the signed offer and service allow it.
+#[tauri::command]
+pub fn set_convergence_voice_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let path = state_path(&app)?;
+    let mut state = ncp_host::state::read(&path)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    state.set_convergence_voice(enabled);
     ncp_host::state::write(&path, &state).map_err(|e| e.to_string())
 }
 
