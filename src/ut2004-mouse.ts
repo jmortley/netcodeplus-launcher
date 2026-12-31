@@ -5,12 +5,12 @@
 // UT2004's own code gives the same turn to within 0.1%: 32 * 0.2 * 0.01111
 // view units per count (`PlayerInput.uc`, `UpdateRotation`), 65536 a turn.
 
-const CM_PER_INCH = 2.54;
+export const CM_PER_INCH = 2.54;
 
 // Degrees per mouse count.
-const ut2004Turn = (sensitivity: number, fov: number, speed: number): number =>
+export const ut2004Turn = (sensitivity: number, fov: number, speed: number): number =>
   0.07027132539528 * (speed / 2) * 0.01111 * fov * sensitivity;
-const ut4Turn = (sensitivity: number, fov: number): number => 0.01 * 0.02222 * fov * sensitivity;
+export const ut4Turn = (sensitivity: number, fov: number): number => 0.01 * 0.02222 * fov * sensitivity;
 
 // The editor's boxes, as text.
 export interface MouseBoxes {
@@ -30,7 +30,7 @@ export function typed(text: string): number {
   return Number.isFinite(n) && n > 0 ? n : NaN;
 }
 
-const round = (n: number, digits: number): string => (Number.isFinite(n) ? String(Number(n.toFixed(digits))) : "");
+export const round = (n: number, digits: number): string => (Number.isFinite(n) ? String(Number(n.toFixed(digits))) : "");
 
 // The boxes after the player typed in `box`. Of the distance and the
 // sensitivity, the one typed last (`kept`) stays and the other follows; with

@@ -23,6 +23,7 @@ import {
 } from "./nav-fold";
 import { GAME_NAMES, gamePin, homeAttention, topbarChoices, ut4HomeCard } from "./home-games";
 import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004";
+import { initUt4Mouse } from "./ut4-mouse-card";
 import { UFC_DISCORD } from "./ut2004-view";
 
 interface UtInstall {
@@ -8800,6 +8801,7 @@ function wireOnboardingReset(): void {
 
 void showVersion();
 void loadAll();
+initUt4Mouse();
 void initUt99({
   openTab: () => switchView("ut99"),
   installedChanged: renderTopbarGameSetting,
