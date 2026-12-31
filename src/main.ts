@@ -25,6 +25,7 @@ import { GAME_NAMES, gamePin, homeAttention, topbarChoices, ut4HomeCard } from "
 import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004";
 import { initUt4Mouse } from "./ut4-mouse-card";
 import { UFC_DISCORD } from "./ut2004-view";
+import { connectFriendMatch, type FriendMatchEndpoint } from "./friend-join";
 
 interface UtInstall {
   root: string;
@@ -397,6 +398,25 @@ interface Ut4Auth {
   // Set by ut4_login only when the sign-in replaced a different account that was
   // already signed in: the previous account's display name (for the switch warning).
   switched_from?: string | null;
+}
+
+interface LauncherFriend {
+  account_id: string;
+  display_name: string;
+  status: "accepted" | "pending";
+  direction: "inbound" | "outbound";
+  match_info: {
+    address: string;
+    port: number;
+    allow_join_in_progress: boolean;
+    open_public_players: number;
+    open_private_players: number;
+    trust_level: number | null;
+  } | null;
+}
+interface FriendsListResult {
+  friends: LauncherFriend[];
+  presence_error: string | null;
 }
 
 const homeHero = document.getElementById("home-hero")!;
@@ -2291,6 +2311,85 @@ function renderDashAccount(): void {
   if (!el) return;
   el.innerHTML = `<div class="dash-card">${ut4AccountHtml()}</div>`;
   wireUt4Account();
+  if (state.ut4?.logged_in) renderDashFriends();
+}
+
+let dashFriendsGeneration = 0;
+
+function renderDashFriends(): void {
+  const generation = ++dashFriendsGeneration;
+  const list = document.getElementById("ut4-friends-list");
+  const refresh = document.getElementById("ut4-friends-refresh") as HTMLButtonElement | null;
+  if (!list || !refresh) return;
+
+  const load = async (): Promise<void> => {
+    if (!list.isConnected || generation !== dashFriendsGeneration) return;
+    refresh.disabled = true;
+    list.textContent = "Loading friends…";
+    try {
+      const result = await invoke<FriendsListResult>("ut4_friends_list");
+      if (!list.isConnected || generation !== dashFriendsGeneration) return;
+      const rows = result.friends.map((friend) => {
+        const relationship =
+          friend.status === "accepted"
+            ? "Friend"
+            : friend.direction === "inbound"
+              ? "Incoming request"
+              : "Outgoing request";
+        const game = friend.match_info;
+        const presence = game
+          ? "In match"
+          : result.presence_error
+            ? "Presence unavailable"
+            : "No public match found";
+        const joinable =
+          friend.status === "accepted" &&
+          game?.allow_join_in_progress &&
+          (game.open_public_players > 0 || game.open_private_players > 0);
+        const trust = game?.trust_level === 0 ? "Epic-trusted" : game?.trust_level === 1 ? "Trusted" : null;
+        const badge = trust ? `<span class="srv-badge" title="${trust} server">XP</span> ` : "";
+        const join = joinable
+          ? ` ${badge}<span class="src">Presence is server-reported</span> <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join match</button>`
+          : "";
+        return `<div class="drow"><span class="grow"><strong>${escape(friend.display_name)}</strong><span class="map"> · ${relationship} · ${presence}</span></span>${join}</div>`;
+      });
+      list.innerHTML = `${rows.length ? rows.join("") : '<div class="src">No friends found.</div>'}${result.presence_error ? `<div class="warn">Match presence unavailable: ${escape(result.presence_error)}</div>` : ""}`;
+      list.querySelectorAll<HTMLButtonElement>("[data-friend-join]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const friendId = button.dataset.friendJoin;
+          const status = document.getElementById("ut4-friends-status");
+          if (!friendId || !status) return;
+          button.disabled = true;
+          status.textContent = "Loading match details…";
+          try {
+            const match = await invoke<FriendMatchEndpoint>("ut4_register_friend_match", { friendId });
+            await connectFriendMatch(
+              match,
+              (connect) => promptServerPassword(status, connect),
+              (server, password) => connectTo(server, password, status),
+              () => list.isConnected && generation === dashFriendsGeneration,
+            );
+          } catch (err) {
+            if (handleReloginError(err, status)) return;
+            if (list.isConnected && generation === dashFriendsGeneration) {
+              status.innerHTML = `<span class="warn">Could not join friend's match: ${escape(String(err))}</span>`;
+            }
+          } finally {
+            button.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      if (handleReloginError(err, null)) return;
+      if (list.isConnected && generation === dashFriendsGeneration) {
+        list.innerHTML = `<span class="warn">Could not load friends: ${escape(String(err))}</span>`;
+      }
+    } finally {
+      if (list.isConnected && generation === dashFriendsGeneration) refresh.disabled = false;
+    }
+  };
+
+  refresh.addEventListener("click", () => void load());
 }
 
 // Settings tab (sidebar): power-user knobs — install selection, launch profile,
@@ -2917,6 +3016,11 @@ function ut4AccountHtml(): string {
     return `<div class="ut4-account" style="margin-top:14px">
       <span class="ok">UT4: signed in as <strong>${escape(a.display_name ?? a.username ?? "player")}</strong></span>
       &nbsp;·&nbsp;<button id="ut4-logout" type="button" class="link-btn">log out</button>
+      <div class="dash-friends">
+        <h4>Friends <button id="ut4-friends-refresh" type="button" class="link-btn">Load / refresh</button></h4>
+        <div id="ut4-friends-list" aria-live="polite">Open the friends list to load it.</div>
+        <div id="ut4-friends-status" aria-live="polite"></div>
+      </div>
     </div>`;
   }
   return `<div class="ut4-account" style="margin-top:14px">

@@ -149,8 +149,15 @@ async fn post_token(form: &[(&str, &str)]) -> Result<String, ncp_net::NetError> 
         request_timeout: TOKEN_REQUEST_TIMEOUT,
         ..ncp_net::ClientConfig::default()
     })?;
+    post_token_with_client(&client, form).await
+}
+
+async fn post_token_with_client(
+    client: &ncp_net::Client,
+    form: &[(&str, &str)],
+) -> Result<String, ncp_net::NetError> {
     ncp_net::post_form(
-        &client,
+        client,
         TOKEN_URL,
         &[("authorization", LAUNCHER_BASIC)],
         form,
@@ -170,6 +177,7 @@ async fn rotate_refresh<Post, PostFuture>(
     post: Post,
     store: impl FnOnce(&str) -> Result<(), String>,
     clear: impl FnOnce(),
+    require_store: bool,
 ) -> Result<TokenResponse, String>
 where
     Post: FnOnce(String) -> PostFuture,
@@ -193,10 +201,12 @@ where
     if tok.access_token.is_empty() {
         return Err(RELOGIN.to_string());
     }
-    // Rotate the stored refresh token (best-effort — a stale one just forces a
-    // re-login next time).
+    // Other callers retain best-effort storage; friends requires it to succeed.
     if !tok.refresh_token.is_empty() {
-        let _ = store(&tok.refresh_token);
+        let result = store(&tok.refresh_token);
+        if require_store {
+            result?;
+        }
     }
     Ok(tok)
 }
@@ -207,13 +217,27 @@ where
 /// an exchange code, a name lookup) never holds up another refresh.
 async fn refresh_session() -> Result<TokenResponse, String> {
     let _session = SESSION_LOCK.lock().await;
+    refresh_session_locked(false).await
+}
+
+async fn refresh_session_locked(require_store: bool) -> Result<TokenResponse, String> {
     rotate_refresh(
         load_refresh,
         |refresh| async move {
-            post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await
+            let form = [
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh.as_str()),
+            ];
+            if require_store {
+                let client = ncp_net::Client::credential_client()?;
+                post_token_with_client(&client, &form).await
+            } else {
+                post_token(&form).await
+            }
         },
         store_refresh,
         clear_refresh,
+        require_store,
     )
     .await
 }
@@ -369,6 +393,42 @@ pub async fn ut4_logout(app: tauri::AppHandle) -> Result<(), String> {
     st.ut4_display_name = None;
     st.ut4_account_id = None;
     ncp_host::state::write(&path, &st).map_err(|e| e.to_string())
+}
+
+/// Refresh the signed-in account for friends API calls without exposing the
+/// refresh token to the friends module or the webview.
+pub(crate) async fn refresh_friends_session(
+    app: &tauri::AppHandle,
+) -> Result<(String, String), String> {
+    let _session = SESSION_LOCK.lock().await;
+    let state = ncp_host::state::read(&state_path(app)?)
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let own_id = state
+        .ut4_account_id
+        .as_deref()
+        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "A verified account ID is required; sign in again".to_string())?;
+    let token = refresh_session_locked(true).await?;
+    let refreshed_id = token.account_id.as_str();
+    let refreshed_id = (refreshed_id.len() == 32
+        && refreshed_id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    .then(|| refreshed_id.to_ascii_lowercase())
+    .ok_or_else(|| "Refreshed account ID is invalid; sign in again".to_string())?;
+    if refreshed_id != own_id {
+        return Err("Refreshed account does not match the signed-in account; sign in again".into());
+    }
+    if token.access_token.is_empty()
+        || token.access_token.len() > 2048
+        || !token
+            .access_token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
+    {
+        return Err("Invalid access token in master-server response".into());
+    }
+    Ok((own_id, format!("Bearer {}", token.access_token)))
 }
 
 /// Produce fresh launch credentials: refresh the session (rotating + re-storing
@@ -588,6 +648,7 @@ mod session_refresh_tests {
                     self.cleared.set(true);
                     *self.stored.borrow_mut() = None;
                 },
+                false,
             )
             .await
             .map(|tok| tok.access_token)
@@ -639,6 +700,22 @@ mod session_refresh_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn friends_refresh_reports_keyring_write_failure() {
+        let answer = rotate_refresh(
+            || Ok(Some("0".to_string())),
+            |_| async { Ok(r#"{"access_token":"access","refresh_token":"1"}"#.to_string()) },
+            |_| Err("keyring unavailable".to_string()),
+            || panic!("a successful refresh must not clear the token"),
+            true,
+        )
+        .await;
+        assert_eq!(
+            answer.map(|tok| tok.access_token),
+            Err("keyring unavailable".to_string())
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn no_stored_token_and_an_empty_access_token_ask_for_a_new_sign_in() {
         let world = World::new();
         *world.stored.borrow_mut() = None;
@@ -649,6 +726,7 @@ mod session_refresh_tests {
             |_| async { Ok(r#"{"access_token":"","refresh_token":"1"}"#.to_string()) },
             |_| panic!("an answer without an access token must not be stored"),
             || panic!("an answer without an access token is not a rejection"),
+            false,
         )
         .await;
         assert_eq!(answer.map(|tok| tok.access_token), Err(RELOGIN.to_string()));
