@@ -79,7 +79,8 @@ fn status_for_entry(
 
 /// Debug-only preview of the Convergence card when the currently published
 /// launcher manifest has not activated the offer yet. The DLL hashes identify
-/// the maintainer's Convergence 1.0.11 build; the ZIP fields await its package.
+/// the maintainer's Convergence 1.0.11 build, and the ZIP fields point at the
+/// maintainer-hosted package of that build.
 /// Debug installs use `NCP_DEV_CONVERGENCE_PACKAGE`; release builds require
 /// the signed manifest entry before downloading this URL.
 #[cfg(debug_assertions)]
@@ -88,9 +89,9 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
         |hex: &str| ncp_manifest::Sha256Digest::from_hex(hex).expect("dev preview hash is valid");
     ncp_manifest::ConvergenceEntry {
         version: "1.0.11".to_string(),
-        url: "https://github.com/CounterRebel/voicebypass-Communiy/releases/download/convergence-v1.0.9/Convergence.zip".to_string(),
-        sha256: digest("1EB2E49C003C938143CA7ACF164CF7296575D779BE9DBB4CE8C106C8AA23500C"),
-        size_bytes: 527515,
+        url: "https://github.com/jmortley/netcodeplus-launcher/releases/download/convergence-1.0.11/Convergence.zip".to_string(),
+        sha256: digest("2D42492D2DAE326E63B0245C55981B8DF1081C0DAC9A882E9C7412BA4177A31C"),
+        size_bytes: 542295,
         voice_service_url: Some("https://voice.ut4convergence.com".to_string()),
         voice_relay_host: Some("45.66.136.15".to_string()),
         voice_relay_port: Some(52020),
