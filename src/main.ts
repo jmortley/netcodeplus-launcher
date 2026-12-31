@@ -25,6 +25,7 @@ import { GAME_NAMES, gamePin, homeAttention, topbarChoices, ut4HomeCard } from "
 import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004";
 import { initUt4Mouse } from "./ut4-mouse-card";
 import { UFC_DISCORD } from "./ut2004-view";
+import { connectFriendMatch, type FriendMatchEndpoint } from "./friend-join";
 
 interface UtInstall {
   root: string;
@@ -2345,9 +2346,10 @@ function renderDashFriends(): void {
           friend.status === "accepted" &&
           game?.allow_join_in_progress &&
           (game.open_public_players > 0 || game.open_private_players > 0);
-        const trust = game?.trust_level === 0 ? "Epic-trusted" : game?.trust_level === 1 ? "Trusted" : game?.trust_level == null ? "Trust unknown" : `Trust level ${game.trust_level}`;
+        const trust = game?.trust_level === 0 ? "Epic-trusted" : game?.trust_level === 1 ? "Trusted" : null;
+        const badge = trust ? `<span class="srv-badge" title="${trust} server">XP</span> ` : "";
         const join = joinable
-          ? ` <span class="src">${escape(trust)} server · presence is server-reported</span> <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join match</button>`
+          ? ` ${badge}<span class="src">Presence is server-reported</span> <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join match</button>`
           : "";
         return `<div class="drow"><span class="grow"><strong>${escape(friend.display_name)}</strong><span class="map"> · ${relationship} · ${presence}</span></span>${join}</div>`;
       });
@@ -2360,12 +2362,13 @@ function renderDashFriends(): void {
           button.disabled = true;
           status.textContent = "Loading match details…";
           try {
-            const match = await invoke<{ address: string; port: number }>(
-              "ut4_register_friend_match",
-              { friendId },
+            const match = await invoke<FriendMatchEndpoint>("ut4_register_friend_match", { friendId });
+            await connectFriendMatch(
+              match,
+              (connect) => promptServerPassword(status, connect),
+              (server, password) => connectTo(server, password, status),
+              () => list.isConnected && generation === dashFriendsGeneration,
             );
-            if (!list.isConnected || generation !== dashFriendsGeneration) return;
-            await connectTo(`${match.address}:${match.port}`, "", status);
           } catch (err) {
             if (handleReloginError(err, status)) return;
             if (list.isConnected && generation === dashFriendsGeneration) {

@@ -50,6 +50,7 @@ pub struct FriendMatch {
     open_public_players: u32,
     open_private_players: u32,
     trust_level: Option<i64>,
+    password_required: bool,
 }
 
 #[derive(Serialize)]
@@ -71,6 +72,7 @@ pub struct FriendsList {
 pub struct FriendMatchRegistration {
     address: String,
     port: u16,
+    password_required: bool,
 }
 
 struct FriendRecord {
@@ -259,6 +261,13 @@ fn parse_match_presence(
                 .get("allowJoinInProgress")
                 .and_then(serde_json::Value::as_bool)
                 .ok_or_else(bad)?;
+            let password_required = match entry
+                .get("attributes")
+                .and_then(|a| a.get("UT_SERVERFLAGS_i"))
+            {
+                Some(flags) => flags.as_i64().ok_or_else(bad)? & 1 != 0,
+                None => false,
+            };
             Ok(FriendMatch {
                 session_id,
                 address: address.to_string(),
@@ -270,6 +279,7 @@ fn parse_match_presence(
                     .get("attributes")
                     .and_then(|attributes| attributes.get("UT_SERVERTRUSTLEVEL_i"))
                     .and_then(serde_json::Value::as_i64),
+                password_required,
             })
         })();
         let game = match parsed {
@@ -302,6 +312,7 @@ fn game_for_friend(game: &FriendMatch) -> FriendMatch {
         open_public_players: game.open_public_players,
         open_private_players: game.open_private_players,
         trust_level: game.trust_level,
+        password_required: game.password_required,
     }
 }
 
@@ -462,6 +473,7 @@ pub async fn ut4_register_friend_match(
     Ok(FriendMatchRegistration {
         address: game.address.clone(),
         port: game.port,
+        password_required: game.password_required,
     })
 }
 
@@ -571,6 +583,33 @@ mod tests {
     }
 
     #[test]
+    fn match_password_flag_is_interpreted_and_preserved() {
+        for (flags, expected) in [(0, false), (1, true), (2, false), (3, true)] {
+            let body = serde_json::json!([{
+                "id": "00000000000000000000000000000003",
+                "publicPlayers": [FRIEND], "privatePlayers": [],
+                "serverAddress": "127.0.0.1", "serverPort": 7777,
+                "openPublicPlayers": 1, "openPrivatePlayers": 0,
+                "allowJoinInProgress": true, "attributes": {"UT_SERVERFLAGS_i": flags}
+            }])
+            .to_string();
+            let presence =
+                parse_match_presence(&body, &HashSet::from([FRIEND.to_string()])).unwrap();
+            let game = &presence[FRIEND];
+            assert_eq!(game.password_required, expected);
+            let registration = FriendMatchRegistration {
+                address: game.address.clone(),
+                port: game.port,
+                password_required: game.password_required,
+            };
+            assert_eq!(
+                serde_json::to_value(registration).unwrap()["password_required"],
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn validates_match_endpoint_and_join_rules() {
         let body = format!(
             r#"[{{"id":"00000000000000000000000000000003","publicPlayers":["{FRIEND}"],"privatePlayers":[],"serverAddress":"127.0.0.1","serverPort":7777,"openPublicPlayers":1,"openPrivatePlayers":0,"allowJoinInProgress":true}}]"#
@@ -580,7 +619,16 @@ mod tests {
         assert_eq!(game.session_id, "00000000000000000000000000000003");
         assert_eq!(game.address, "127.0.0.1");
         assert_eq!(game.port, 7777);
+        assert!(!game.password_required);
         assert!(validate_join(game).is_ok());
+
+        let mut malformed: serde_json::Value = serde_json::from_str(&body).unwrap();
+        malformed[0]["attributes"] = serde_json::json!({"UT_SERVERFLAGS_i": "not a number"});
+        assert!(
+            parse_match_presence(&malformed.to_string(), &HashSet::from([FRIEND.to_string()]))
+                .unwrap()
+                .is_empty()
+        );
 
         let full = FriendMatch {
             session_id: "00000000000000000000000000000003".into(),
@@ -590,6 +638,7 @@ mod tests {
             open_public_players: 0,
             open_private_players: 0,
             trust_level: None,
+            password_required: false,
         };
         assert!(validate_join(&full).is_err());
         let closed = FriendMatch {
