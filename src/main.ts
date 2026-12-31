@@ -26,6 +26,7 @@ import { initUt2004, playUt2004, renderUt2004, ut2004Installed } from "./ut2004"
 import { initUt4Mouse } from "./ut4-mouse-card";
 import { UFC_DISCORD } from "./ut2004-view";
 import { connectFriendMatch, type FriendMatchEndpoint } from "./friend-join";
+import { friendsCardHtml, friendsListHtml, type FriendsListResult } from "./friends-view";
 
 interface UtInstall {
   root: string;
@@ -398,25 +399,6 @@ interface Ut4Auth {
   // Set by ut4_login only when the sign-in replaced a different account that was
   // already signed in: the previous account's display name (for the switch warning).
   switched_from?: string | null;
-}
-
-interface LauncherFriend {
-  account_id: string;
-  display_name: string;
-  status: "accepted" | "pending";
-  direction: "inbound" | "outbound";
-  match_info: {
-    address: string;
-    port: number;
-    allow_join_in_progress: boolean;
-    open_public_players: number;
-    open_private_players: number;
-    trust_level: number | null;
-  } | null;
-}
-interface FriendsListResult {
-  friends: LauncherFriend[];
-  presence_error: string | null;
 }
 
 const homeHero = document.getElementById("home-hero")!;
@@ -2309,7 +2291,8 @@ function renderDashCommunity(): void {
 function renderDashAccount(): void {
   const el = document.getElementById("dash-account");
   if (!el) return;
-  el.innerHTML = `<div class="dash-card">${ut4AccountHtml()}</div>`;
+  // Friends gets its own card under the account card, and only when signed in.
+  el.innerHTML = `<div class="dash-card">${ut4AccountHtml()}</div>${state.ut4?.logged_in ? friendsCardHtml() : ""}`;
   wireUt4Account();
   if (state.ut4?.logged_in) renderDashFriends();
 }
@@ -2325,35 +2308,12 @@ function renderDashFriends(): void {
   const load = async (): Promise<void> => {
     if (!list.isConnected || generation !== dashFriendsGeneration) return;
     refresh.disabled = true;
-    list.textContent = "Loading friends…";
+    list.innerHTML = `<p class="src">Loading friends…</p>`;
     try {
       const result = await invoke<FriendsListResult>("ut4_friends_list");
       if (!list.isConnected || generation !== dashFriendsGeneration) return;
-      const rows = result.friends.map((friend) => {
-        const relationship =
-          friend.status === "accepted"
-            ? "Friend"
-            : friend.direction === "inbound"
-              ? "Incoming request"
-              : "Outgoing request";
-        const game = friend.match_info;
-        const presence = game
-          ? "In match"
-          : result.presence_error
-            ? "Presence unavailable"
-            : "No public match found";
-        const joinable =
-          friend.status === "accepted" &&
-          game?.allow_join_in_progress &&
-          (game.open_public_players > 0 || game.open_private_players > 0);
-        const trust = game?.trust_level === 0 ? "Epic-trusted" : game?.trust_level === 1 ? "Trusted" : null;
-        const badge = trust ? `<span class="srv-badge" title="${trust} server">XP</span> ` : "";
-        const join = joinable
-          ? ` ${badge}<span class="src">Presence is server-reported</span> <button type="button" class="link-btn" data-friend-join="${escape(friend.account_id)}">Join match</button>`
-          : "";
-        return `<div class="drow"><span class="grow"><strong>${escape(friend.display_name)}</strong><span class="map"> · ${relationship} · ${presence}</span></span>${join}</div>`;
-      });
-      list.innerHTML = `${rows.length ? rows.join("") : '<div class="src">No friends found.</div>'}${result.presence_error ? `<div class="warn">Match presence unavailable: ${escape(result.presence_error)}</div>` : ""}`;
+      list.innerHTML = friendsListHtml(result);
+      refresh.textContent = "Refresh";
       list.querySelectorAll<HTMLButtonElement>("[data-friend-join]").forEach((button) => {
         button.addEventListener("click", async () => {
           const friendId = button.dataset.friendJoin;
@@ -2382,7 +2342,7 @@ function renderDashFriends(): void {
     } catch (err) {
       if (handleReloginError(err, null)) return;
       if (list.isConnected && generation === dashFriendsGeneration) {
-        list.innerHTML = `<span class="warn">Could not load friends: ${escape(String(err))}</span>`;
+        list.innerHTML = `<p class="warn">Could not load friends: ${escape(String(err))}</p>`;
       }
     } finally {
       if (list.isConnected && generation === dashFriendsGeneration) refresh.disabled = false;
@@ -3016,11 +2976,6 @@ function ut4AccountHtml(): string {
     return `<div class="ut4-account" style="margin-top:14px">
       <span class="ok">UT4: signed in as <strong>${escape(a.display_name ?? a.username ?? "player")}</strong></span>
       &nbsp;·&nbsp;<button id="ut4-logout" type="button" class="link-btn">log out</button>
-      <div class="dash-friends">
-        <h4>Friends <button id="ut4-friends-refresh" type="button" class="link-btn">Load / refresh</button></h4>
-        <div id="ut4-friends-list" aria-live="polite">Open the friends list to load it.</div>
-        <div id="ut4-friends-status" aria-live="polite"></div>
-      </div>
     </div>`;
   }
   return `<div class="ut4-account" style="margin-top:14px">

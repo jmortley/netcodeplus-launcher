@@ -1733,23 +1733,40 @@ body {
   color: var(--txt-dim);
   font-size: 0.85rem;
 }
-.dash-friends {
-  margin-top: 14px;
-  border-top: 1px solid var(--row-sep);
-  padding-top: 10px;
+/* Home: the account card and, signed in, the Friends card under it. */
+#dash-account {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
 }
-.dash-friends h4 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 0 5px;
+.dash-friends .btn-sm {
+  margin-top: 0;
+  flex: none;
+}
+.dash-friends .srv-badge {
+  flex: none;
+  margin-right: 0;
+}
+.dash-friends p {
+  margin: 0;
+}
+.dash-friends .friends-note {
+  margin-top: 9px;
+  font-size: 0.82rem;
+}
+.dash-friends .src.friends-note {
   color: var(--txt-dim);
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
-.dash-friends [aria-live] {
-  font-size: 0.88rem;
+/* A column of Join buttons: keep the green, drop the glow one button carries alone. */
+.dash-friends .pug-connect,
+.dash-friends .pug-connect:hover {
+  box-shadow: none;
+}
+.friends-status {
+  font-size: 0.9rem;
+}
+.friends-status:not(:empty) {
+  margin-top: 10px;
 }
 .pop {
   font-variant-numeric: tabular-nums;
