@@ -2089,7 +2089,9 @@ pub fn reveal_openal_folder(app: tauri::AppHandle, root: String) -> Result<(), S
 }
 
 /// Verify and, if needed, repair the `[OnlineSubsystemMcp.*]` master-server
-/// sections that a UT4 bug sometimes wipes. Returns whether a repair ran.
+/// sections that a UT4 bug sometimes wipes, and add the switch that turns off
+/// the game's service-metrics reporter when the ini does not set it. Returns
+/// whether the ini was changed.
 #[tauri::command]
 pub fn repair_master_server(app: tauri::AppHandle) -> Result<bool, String> {
     ncp_host::config::repair_master_server(&engine_ini(&app)?).map_err(|e| e.to_string())

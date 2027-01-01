@@ -75,7 +75,10 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   baseline (FPS cap, gamma, render cvars, OpenAL, async-loading toggle). It
   **backs up your ini first** and never touches your login/online settings;
   one-click restore. Also silently repairs the master-server config that a known
-  UT4 bug occasionally wipes, and points you to optional community add-ons
+  UT4 bug occasionally wipes, adds one line that turns off the game's leftover
+  service-metrics reporting to Epic (`bEnableDefaultServiceTracker=False` under
+  `[OnlineSubsystemMcp]`; a value you set yourself is kept, and a read-only
+  ini is left alone), and points you to optional community add-ons
   (UltiCross crosshairs, UT4-OpenAL) without ever installing them silently.
   A signed manifest can also offer the optional Convergence package; managed
   voice remains separately opt-in, accepts only an approved session-compatible
