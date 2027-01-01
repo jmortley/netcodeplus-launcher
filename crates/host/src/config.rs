@@ -7,7 +7,8 @@
 //! device override — by **merging** them into the player's existing
 //! `Engine.ini`. It also verifies and can repair the
 //! `[OnlineSubsystemMcp.*]` master-server sections that a known UT4 bug
-//! sometimes wipes.
+//! sometimes wipes, and in the same pass switches off the game's leftover
+//! service-metrics reporter (`bEnableDefaultServiceTracker`).
 //!
 //! Every other section — online/master-server, login token, replay paths,
 //! game-mode history — is preserved verbatim, and the original is backed up
@@ -146,6 +147,20 @@ const MCP_SECTIONS: [&str; 7] = [
     "OnlineSubsystemMcp.OnlineImageServiceMcp",
     "OnlineSubsystemMcp.OnlineContentControlsServiceMcp UnrealTournamentDev",
 ];
+
+/// The top-level MCP section (no `.Service` suffix) holding the online
+/// subsystem's own switches.
+const SEC_MCP: &str = "OnlineSubsystemMcp";
+const HDR_MCP: &str = "[OnlineSubsystemMcp]";
+
+/// Switch for the online subsystem's "service tracker", which times the
+/// game's web calls and reports them about once a minute to a fixed Epic
+/// metrics host. Unlike the seven services above, that host has no
+/// `Domain` override, so it cannot be pointed at the community master
+/// server; the switch is the only control. The game reads it from
+/// `[OnlineSubsystemMcp]` (established from the 4.15 online module's
+/// binary; there is no public source for that module).
+const METRICS_TRACKER_KEY: &str = "bEnableDefaultServiceTracker";
 
 const ENGINE_INI_REL: &str = "UnrealTournament/Saved/Config/WindowsNoEditor/Engine.ini";
 const OPENAL_DLL_REL: &str = "Engine/Binaries/Win64/UE4-ALAudio-Win64-Shipping.dll";
@@ -790,12 +805,27 @@ fn master_server_intact(text: &str) -> bool {
     })
 }
 
+/// True if `[OnlineSubsystemMcp]` already carries the metrics-tracker switch,
+/// whatever its value. A value the player set (on or off) is theirs to keep.
+fn metrics_tracker_key_present(text: &str) -> bool {
+    IniFile::parse(text)
+        .find(SEC_MCP)
+        .is_some_and(|sec| sec.body.iter().any(|l| line_key_eq(l, METRICS_TRACKER_KEY)))
+}
+
 /// Silently ensure all `[OnlineSubsystemMcp.*]` sections exist and point at
 /// the community master server, repairing the known wipe bug (which
-/// otherwise breaks login *and* the server browser entirely). Returns
-/// whether a change was made. Purely additive — it only writes back the
-/// seven master-server sections — so it takes no backup and is safe to run
-/// automatically on every launch. A missing ini (game never run) is a no-op.
+/// otherwise breaks login *and* the server browser entirely), and switch off
+/// the game's service-metrics reporter (`bEnableDefaultServiceTracker`) when the ini
+/// does not set it yet. Returns whether a change was made. Purely additive —
+/// it only writes back the seven master-server sections and adds the one
+/// missing switch — so it takes no backup and is safe to run automatically
+/// on every launch. A missing ini (game never run) is a no-op.
+///
+/// The metrics switch alone never forces a write to a read-only ini: some
+/// players mark the file read-only on purpose, and the write would fail (and
+/// retry) on every start. A broken master-server config is still repaired as
+/// before, read-only or not, because without it the player cannot log in.
 ///
 /// # Errors
 /// [`ConfigError::Io`] on a filesystem error.
@@ -805,14 +835,21 @@ pub fn repair_master_server(ini: &Path) -> ConfigResult<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
-    if master_server_intact(&text) {
+    let repair_master = !master_server_intact(&text);
+    let add_metrics_switch = !metrics_tracker_key_present(&text);
+    if !repair_master && (!add_metrics_switch || is_read_only(ini)) {
         return Ok(false);
     }
     let mut file = IniFile::parse(&text);
-    for name in MCP_SECTIONS {
-        let header = format!("[{name}]");
-        file.set_key(name, &header, "Domain", MASTER_DOMAIN);
-        file.set_key(name, &header, "Protocol", "https");
+    if repair_master {
+        for name in MCP_SECTIONS {
+            let header = format!("[{name}]");
+            file.set_key(name, &header, "Domain", MASTER_DOMAIN);
+            file.set_key(name, &header, "Protocol", "https");
+        }
+    }
+    if add_metrics_switch {
+        file.set_key(SEC_MCP, HDR_MCP, METRICS_TRACKER_KEY, bool_str(false));
     }
     write_atomic(ini, &file.render())?;
     Ok(true)
@@ -1781,11 +1818,111 @@ Keep=1
         }
     }
 
+    /// `base` with the master-server sections and the metrics switch the
+    /// launcher adds: nothing left for the launch-time pass to do.
+    fn fully_repaired(base: &str) -> String {
+        format!(
+            "{}[OnlineSubsystemMcp]\n{METRICS_TRACKER_KEY}=False\n",
+            with_all_mcp(base)
+        )
+    }
+
     #[test]
     fn repair_master_server_noop_when_already_intact() {
         let dir = tempfile::tempdir().unwrap();
         let ini = dir.path().join("Engine.ini");
+        let before = fully_repaired("[X]\nk=v\n");
+        std::fs::write(&ini, &before).unwrap();
+        assert!(!repair_master_server(&ini).unwrap());
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), before);
+    }
+
+    #[test]
+    fn repair_adds_the_metrics_switch_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Engine.ini");
         std::fs::write(&ini, with_all_mcp("[X]\nk=v\n")).unwrap();
+
+        assert!(repair_master_server(&ini).unwrap());
+        let out = std::fs::read_to_string(&ini).unwrap();
+        assert!(out.contains("[OnlineSubsystemMcp]\nbEnableDefaultServiceTracker=False\n"));
+        // The master-server sections and the player's own section are untouched.
+        assert!(master_server_intact(&out));
+        assert!(out.contains("[X]\nk=v\n"));
+        // Second pass has nothing to add.
+        assert!(!repair_master_server(&ini).unwrap());
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), out);
+    }
+
+    #[test]
+    fn repair_adds_the_metrics_switch_to_an_existing_mcp_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Engine.ini");
+        std::fs::write(
+            &ini,
+            with_all_mcp("[OnlineSubsystemMcp]\nbEnableXmpp=False\n"),
+        )
+        .unwrap();
+
+        assert!(repair_master_server(&ini).unwrap());
+        let out = std::fs::read_to_string(&ini).unwrap();
+        assert!(out.contains(
+            "[OnlineSubsystemMcp]\nbEnableXmpp=False\nbEnableDefaultServiceTracker=False\n"
+        ));
+        assert_eq!(out.matches("[OnlineSubsystemMcp]\n").count(), 1);
+    }
+
+    #[test]
+    fn repair_keeps_a_metrics_switch_the_player_set() {
+        for value in ["True", "true", "False", "0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let ini = dir.path().join("Engine.ini");
+            let before = with_all_mcp(&format!(
+                "[onlinesubsystemmcp]\nbenabledefaultservicetracker = {value}\n"
+            ));
+            std::fs::write(&ini, &before).unwrap();
+            assert!(!repair_master_server(&ini).unwrap(), "value {value}");
+            assert_eq!(std::fs::read_to_string(&ini).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn metrics_switch_in_another_section_does_not_count() {
+        // Only the top-level [OnlineSubsystemMcp] section is read by the game.
+        let text = "[OnlineSubsystemMcp.BaseServiceMcp]\nbEnableDefaultServiceTracker=False\n";
+        assert!(!metrics_tracker_key_present(text));
+        assert!(metrics_tracker_key_present(
+            "[OnlineSubsystemMcp]\nbEnableDefaultServiceTracker=False\n"
+        ));
+    }
+
+    #[test]
+    fn metrics_switch_alone_never_writes_a_read_only_ini() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Engine.ini");
+        let before = with_all_mcp("[X]\nk=v\n");
+        std::fs::write(&ini, &before).unwrap();
+        let mut perms = std::fs::metadata(&ini).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ini, perms).unwrap();
+
+        assert!(!repair_master_server(&ini).unwrap());
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), before);
+
+        clear_read_only(&ini).unwrap();
+        assert!(repair_master_server(&ini).unwrap());
+    }
+
+    #[test]
+    fn repair_fixes_master_server_and_metrics_in_one_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Engine.ini");
+        std::fs::write(&ini, SAMPLE).unwrap();
+
+        assert!(repair_master_server(&ini).unwrap());
+        let out = std::fs::read_to_string(&ini).unwrap();
+        assert!(master_server_intact(&out));
+        assert!(metrics_tracker_key_present(&out));
         assert!(!repair_master_server(&ini).unwrap());
     }
 

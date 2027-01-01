@@ -7389,9 +7389,11 @@ async function autoFixMasterServer() {
   // Silent on startup: the known UT4 bug wipes the master-server config,
   // which breaks login and the server browser entirely. Repair it without
   // bothering the user (a launcher should just work) — only log if we did.
+  // The same pass adds the switch that turns off the game's service-metrics
+  // reporter when Engine.ini does not set it yet.
   try {
     const changed = await invoke<boolean>("repair_master_server");
-    if (changed) console.info("Restored missing master-server config in Engine.ini.");
+    if (changed) console.info("Updated the online config in Engine.ini (master server, metrics switch).");
   } catch (err) {
     console.error("master-server auto-repair failed:", err);
   }
