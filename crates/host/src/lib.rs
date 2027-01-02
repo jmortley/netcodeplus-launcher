@@ -39,6 +39,8 @@ pub mod openal_install;
 pub mod pak_install;
 pub mod plugin_install;
 pub mod repair;
+#[cfg(feature = "season")]
+pub mod season;
 #[cfg(feature = "ut99")]
 pub mod sens;
 pub mod servers_seen;
@@ -51,6 +53,8 @@ pub mod swap;
 pub mod ut2004;
 #[cfg(feature = "ut99")]
 pub mod ut99;
+#[cfg(feature = "season")]
+pub mod vault;
 mod zip_safety;
 
 pub use crate::dotnet::windowsdesktop_runtime_present;

@@ -23,6 +23,8 @@
 pub mod convergence_evidence;
 mod error;
 mod schema;
+#[cfg(feature = "season")]
+pub mod season;
 pub mod slh_dsa;
 #[cfg(feature = "ut2004")]
 pub mod ut2004;

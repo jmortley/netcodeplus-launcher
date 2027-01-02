@@ -36,6 +36,14 @@ ut2004 = ["ut99", "ncp-host/ut2004", "ncp-manifest/ut2004"]
 # published.
 dev-manifest = []
 
+# Private season access (src/season): Discord sign-in through ut4stats, and the
+# season's own game (docs/SEASON-SIGN-IN.md). `tauri.conf.json` and
+# `tauri.windows.conf.json` turn it on, so releases since 2.2.0 have it; plain
+# cargo commands leave it off. It is not a permission: the server decides that.
+# Its downloads (src/season/download) use the inventory format of the manifest
+# crate and the download folder of the host crate, each behind its own feature.
+season = ["ncp-host/season", "ncp-manifest/season"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
@@ -100,13 +108,16 @@ url = { workspace = true }
 # (src/ut99.rs tests). Versions come from the workspace table.
 [dev-dependencies]
 minisign = { workspace = true }
-# Test-only: drive two session refreshes on one thread (src/auth.rs tests).
-# Already in the build through tauri; this adds no new crate.
-tokio = { workspace = true }
+# Test-only: drive two session refreshes on one thread (src/auth.rs tests), and
+# a clock the season download tests can move (`test-util`). Already in the build
+# through tauri; this adds no new crate.
+tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 fips205 = { workspace = true }
 rand_core = { workspace = true }
 base64 = { workspace = true }
+# Test-only: name the season's test files (src/season/download/tests.rs).
+sha2 = { workspace = true }
 # Test-only: the UT99 Repair test (src/ut99/content.rs) downloads one of PG's
 # files, which arrive as a zip. Same version and features as ncp-host's, so
 # it adds no new crate to the build.

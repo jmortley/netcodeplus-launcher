@@ -15,6 +15,8 @@ mod friends;
 mod gaming_mode;
 mod installer;
 mod presence;
+#[cfg(feature = "season")]
+mod season;
 mod servers;
 mod trust_root;
 mod updates;
@@ -212,6 +214,9 @@ pub fn run() {
         // Discord-ping replacement during an outage). See src/main.ts.
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            // First: the page may ask for it as soon as setup is over.
+            #[cfg(feature = "season")]
+            season::init(app.handle());
             // Register the `ncp` scheme at runtime — dev needs this; packaged
             // builds also get it from the installer. Non-fatal so a registry
             // hiccup can't block startup.
@@ -391,6 +396,44 @@ pub fn run() {
             ut99::aimtrainer::ut99_aimtrainer_status,
             #[cfg(feature = "ut99")]
             ut99::aimtrainer::ut99_aimtrainer_launch,
+            #[cfg(feature = "season")]
+            season::season_status,
+            #[cfg(feature = "season")]
+            season::season_restore,
+            #[cfg(feature = "season")]
+            season::season_sign_in,
+            #[cfg(feature = "season")]
+            season::season_open_browser,
+            #[cfg(feature = "season")]
+            season::season_cancel,
+            #[cfg(feature = "season")]
+            season::season_retry,
+            #[cfg(feature = "season")]
+            season::season_sign_out,
+            #[cfg(feature = "season")]
+            season::download::season_download_status,
+            #[cfg(feature = "season")]
+            season::download::season_download_check,
+            #[cfg(feature = "season")]
+            season::download::season_download_start,
+            #[cfg(feature = "season")]
+            season::download::season_download_pause,
+            #[cfg(feature = "season")]
+            season::download::season_download_cancel,
+            #[cfg(feature = "season")]
+            season::download::season_download_choose,
+            #[cfg(feature = "season")]
+            season::download::season_download_repair,
+            #[cfg(feature = "season")]
+            season::download::season_download_play,
+            #[cfg(feature = "season")]
+            season::download::season_download_renderer,
+            #[cfg(feature = "season")]
+            season::download::season_import_preview,
+            #[cfg(feature = "season")]
+            season::download::season_import_apply,
+            #[cfg(feature = "season")]
+            season::download::season_import_close,
             commands::detect_installs,
             commands::check_install,
             commands::affinity_presets,

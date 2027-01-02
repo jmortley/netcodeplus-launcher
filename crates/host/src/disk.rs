@@ -44,9 +44,42 @@ pub fn available_space(dir: &Path) -> Option<u64> {
     }
 }
 
-/// Non-Windows stub: free space isn't probed (the launcher targets Windows).
-#[cfg(not(windows))]
+/// As on Windows: what this user may still write, which on most Linux file
+/// systems is a little less than what is free.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn available_space(dir: &Path) -> Option<u64> {
+    let mut probe = dir;
+    while !probe.exists() {
+        probe = probe.parent()?;
+    }
+    // The parent of a plain relative name is the empty path, for the folder
+    // this program runs in.
+    if probe.as_os_str().is_empty() {
+        probe = Path::new(".");
+    }
+    let drive = rustix::fs::statvfs(probe).ok()?;
+    drive.f_bavail.checked_mul(drive.f_frsize)
+}
+
+/// Not asked on other systems, which no launcher is made for.
+#[cfg(not(any(windows, target_os = "linux")))]
 #[must_use]
 pub fn available_space(_dir: &Path) -> Option<u64> {
     None
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_space_of_a_folder_that_is_not_there_yet_is_that_of_its_drive() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let free = available_space(dir.path()).expect("a real drive");
+        assert!(free > 0);
+        let later = available_space(&dir.path().join("not/there/yet")).expect("the same drive");
+        // Other programs write meanwhile, but not half a drive.
+        assert!(later > free / 2 && free > later / 2, "{free} {later}");
+    }
 }

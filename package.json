@@ -1,12 +1,14 @@
 {
   "name": "netcodeplus-launcher",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:season": "vite --mode season",
     "build": "tsc && vite build",
-"test:wire": "tsc -p tests && node --test target/wire-tests/tests/wire/import.test.js target/wire-tests/tests/wire/tab.test.js target/wire-tests/tests/wire/mouse.test.js target/wire-tests/tests/wire/check.test.js target/wire-tests/tests/wire/restore.test.js target/wire-tests/tests/wire/repair7.test.js target/wire-tests/tests/wire/home.test.js target/wire-tests/tests/wire/voice-fallback.test.js target/wire-tests/tests/wire/ut2004.test.js target/wire-tests/tests/wire/nav-fold.test.js target/wire-tests/tests/wire/home-games.test.js target/wire-tests/tests/wire/ut4-mouse.test.js target/wire-tests/tests/wire/friend-join.test.js target/wire-tests/tests/wire/friends-view.test.js target/wire-tests/tests/wire/voice-notice.test.js",
+    "build:season": "tsc && vite build --mode season",
+    "test:wire": "tsc -p tests && node --test target/wire-tests/tests/wire/import.test.js target/wire-tests/tests/wire/tab.test.js target/wire-tests/tests/wire/mouse.test.js target/wire-tests/tests/wire/check.test.js target/wire-tests/tests/wire/restore.test.js target/wire-tests/tests/wire/repair7.test.js target/wire-tests/tests/wire/home.test.js target/wire-tests/tests/wire/ut2004.test.js target/wire-tests/tests/wire/nav-fold.test.js target/wire-tests/tests/wire/home-games.test.js target/wire-tests/tests/wire/season.test.js target/wire-tests/tests/wire/season-download.test.js target/wire-tests/tests/wire/season-settings.test.js target/wire-tests/tests/wire/voice-fallback.test.js target/wire-tests/tests/wire/ut4-mouse.test.js target/wire-tests/tests/wire/friend-join.test.js target/wire-tests/tests/wire/friends-view.test.js target/wire-tests/tests/wire/voice-notice.test.js",
     "preview": "vite preview",
     "tauri": "tauri"
   },

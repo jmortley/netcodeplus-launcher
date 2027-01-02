@@ -2429,7 +2429,7 @@ function renderAdvanced() {
       <label class="discord-rpc-toggle" title="Adds -windowed to every game launch from the launcher. Your in-game display setting is not changed."><input id="launch-windowed" type="checkbox"${
         state.launchWindowed ? " checked" : ""
       } /> Launch the game in a window instead of fullscreen</label>
-      <label class="discord-rpc-toggle" title="Adds -dx12 to every game launch from the launcher. The game then renders with DirectX 12 instead of DirectX 11."><input id="launch-dx12" type="checkbox"${
+      <label class="discord-rpc-toggle" title="Adds -dx12 to every classic UT4 launch from the launcher. The game then renders with DirectX 12 instead of DirectX 11.${__SEASON_BUILD__ ? " Season 6 has its own Renderer choice next to its Play button." : ""}"><input id="launch-dx12" type="checkbox"${
         state.launchDx12 ? " checked" : ""
       } /> Use DirectX 12 (-dx12)</label>
       <label class="discord-rpc-toggle"><input id="discord-rpc" type="checkbox"${
@@ -8804,3 +8804,7 @@ void initUt2004({
   },
 });
 wireOnboardingReset();
+// Private season access is in builds made with `npm run build:season`, as
+// releases are (docs/SEASON-SIGN-IN.md). Otherwise Vite leaves the import out.
+declare const __SEASON_BUILD__: boolean;
+if (__SEASON_BUILD__) void import("./season").then((season) => season.initSeason());

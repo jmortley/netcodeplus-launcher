@@ -17,6 +17,9 @@ workspace = true
 ut99 = []
 # The UT2004 tab's manifest (`ut2004`). Shares the UT99 manifest's download type.
 ut2004 = ["ut99"]
+# The private season release's inventory (`season`). Off by default; turned on
+# by the launcher's `season` feature.
+season = ["dep:sha2"]
 
 [dependencies]
 serde = { workspace = true }
@@ -29,6 +32,9 @@ hex = { workspace = true }
 minisign-verify = { workspace = true }
 fips205 = { workspace = true }
 base64 = { workspace = true }
+# The digest of an accepted season inventory (`season`): already in the build
+# through fips205, so it adds no new crate.
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 minisign = { workspace = true }
@@ -37,6 +43,10 @@ rand_core = { workspace = true }
 [[test]]
 name = "ut99_load_and_verify"
 required-features = ["ut99"]
+
+[[test]]
+name = "season_load_and_verify"
+required-features = ["season"]
 
 [[example]]
 name = "ut2004_check"
