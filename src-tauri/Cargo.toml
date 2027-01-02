@@ -28,6 +28,13 @@ tauri-build = { version = "2", features = [] }
 ut99 = ["ncp-host/ut99", "ncp-manifest/ut99", "dep:tracing"]
 # The UT2004 tab, turned on beside `ut99` for Windows builds the same way.
 ut2004 = ["ut99", "ncp-host/ut2004", "ncp-manifest/ut2004"]
+# Maintainer test builds only, never a release: lets `NCP_DEV_MANIFEST_DIR`
+# name a folder holding `manifest.json` and its two signatures, read in place
+# of the published ones. The files are verified exactly as a downloaded
+# manifest is, so this cannot make the launcher trust anything unsigned. It
+# exists so a signed manifest can be tried in a real build before it is
+# published.
+dev-manifest = []
 
 [dependencies]
 tauri = { version = "2", features = [] }
