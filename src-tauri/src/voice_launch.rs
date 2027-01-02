@@ -115,16 +115,14 @@ pub async fn launch_game_with_voice(
         Err(_) => None,
     };
     let session_path = if let Some(session) = &lease {
-        let result = crate::voice_session::session_directory()
+        let handoff = crate::voice_session::session_directory()
             .ok_or("local data directory unavailable".to_string())
             .and_then(|dir| sdk_session_path(&dir, session.path()));
-        match result {
+        match session_handoff(handoff, session.path(), |file| std::fs::remove_file(file)) {
             Ok(path) => Some(path),
-            Err(reason) => {
-                std::fs::remove_file(session.path())
-                    .map_err(|error| safe_file_error("session cleanup", &error))?;
+            Err(text) => {
                 lease = None;
-                warning = Some(format!("Convergence voice is disabled: {reason}"));
+                warning = Some(text);
                 None
             }
         }
@@ -248,6 +246,31 @@ fn sdk_session_path(directory: &Path, canonical_path: &Path) -> Result<std::path
     Ok(candidate)
 }
 
+/// The path to hand the SDK for a created session file, or the warning to show
+/// when no usable path exists. The unusable file is then removed, best effort:
+/// a removal that fails is added to the warning and never stops the launch,
+/// because by now the game's own sign-in code has been minted and the player
+/// asked to play. The file is encrypted for the current Windows user.
+fn session_handoff(
+    handoff: Result<std::path::PathBuf, String>,
+    session_file: &Path,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<std::path::PathBuf, String> {
+    let reason = match handoff {
+        Ok(path) => return Ok(path),
+        Err(reason) => reason,
+    };
+    let mut text = format!("Convergence voice is disabled: {reason}");
+    if let Err(error) = remove(session_file) {
+        if !text.ends_with('.') {
+            text.push('.');
+        }
+        text.push_str(" The encrypted voice session file could not be removed: ");
+        text.push_str(&safe_file_error("session cleanup", &error));
+    }
+    Err(text)
+}
+
 fn configure_voice_environment(
     command: &mut Command,
     session: Option<&Path>,
@@ -359,6 +382,50 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("voice-test.bin"), b"other").unwrap();
         assert!(sdk_session_path(other.path(), &canonical).is_err());
+    }
+
+    #[test]
+    fn a_usable_session_path_is_handed_over_and_the_file_is_kept() {
+        let file = Path::new(r"C:\sessions\voice-1-0.bin");
+        let handed = session_handoff(Ok(file.to_path_buf()), file, |_| {
+            panic!("a usable session file must not be removed")
+        });
+        assert_eq!(handed, Ok(file.to_path_buf()));
+    }
+
+    #[test]
+    fn an_unusable_session_path_removes_the_file_and_warns() {
+        let file = Path::new(r"C:\sessions\voice-1-0.bin");
+        let removed = std::cell::RefCell::new(Vec::new());
+        let handed = session_handoff(Err("no usable path".into()), file, |path| {
+            removed.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert_eq!(
+            handed,
+            Err("Convergence voice is disabled: no usable path".to_string())
+        );
+        assert_eq!(*removed.borrow(), vec![file.to_path_buf()]);
+    }
+
+    /// The case that used to fail the whole launch: the file cannot be removed.
+    /// It must come back as a warning, which the caller shows after the game
+    /// has started, never as an error.
+    #[test]
+    fn a_session_file_that_cannot_be_removed_is_a_warning_not_a_failed_launch() {
+        let file = Path::new(r"C:\sessions\voice-1-0.bin");
+        let handed = session_handoff(Err("no usable path".into()), file, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        let warning = handed.unwrap_err();
+        assert!(
+            warning.starts_with("Convergence voice is disabled: no usable path."),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("The encrypted voice session file could not be removed: session cleanup failed (PermissionDenied"),
+            "{warning}"
+        );
     }
 
     #[test]
