@@ -96,7 +96,7 @@ pub async fn launch_game_with_voice(
             args.push(format!("-epicuserid={}", auth.account_id));
         }
     }
-    let lease = match credentials {
+    let mut lease = match credentials {
         Ok(mut data) => {
             let result = create_session_file(&data);
             data.fill(0);
@@ -114,13 +114,30 @@ pub async fn launch_game_with_voice(
         }
         Err(_) => None,
     };
+    let session_path = if let Some(session) = &lease {
+        let result = crate::voice_session::session_directory()
+            .ok_or("local data directory unavailable".to_string())
+            .and_then(|dir| sdk_session_path(&dir, session.path()));
+        match result {
+            Ok(path) => Some(path),
+            Err(reason) => {
+                std::fs::remove_file(session.path())
+                    .map_err(|error| safe_file_error("session cleanup", &error))?;
+                lease = None;
+                warning = Some(format!("Convergence voice is disabled: {reason}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut command = Command::new(&install.executable);
     command
         .args(&args)
         .current_dir(install.executable.parent().unwrap_or(&install.root));
     configure_voice_environment(
         &mut command,
-        lease.as_ref().map(|lease| lease.path()),
+        session_path.as_deref(),
         Some((relay_host, relay_port)),
     );
     if let Some(path) = path {
@@ -207,6 +224,28 @@ fn create_session_file(
         .map_err(|e| safe_file_error("session directory creation", &e))?;
     crate::voice_session::SessionFile::create(&directory, data)
         .map_err(|e| safe_file_error(e.stage, &e.source))
+}
+
+fn sdk_session_path(directory: &Path, canonical_path: &Path) -> Result<std::path::PathBuf, String> {
+    use std::path::{Component, Prefix};
+
+    // Windows canonicalize returns a verbatim path, which the shipped SDK rejects.
+    let name = canonical_path
+        .file_name()
+        .ok_or("session filename unavailable")?;
+    let candidate = directory.join(name);
+    if !candidate.is_absolute()
+        || !matches!(candidate.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(_, _)))
+    {
+        return Err("session directory has no SDK-compatible absolute path".into());
+    }
+    let resolved = std::fs::canonicalize(&candidate)
+        .map_err(|error| safe_file_error("session path verification", &error))?;
+    if resolved != canonical_path {
+        return Err("session path does not resolve to the created file".into());
+    }
+    Ok(candidate)
 }
 
 fn configure_voice_environment(
@@ -304,6 +343,22 @@ mod tests {
             configure_voice_environment(&mut child, session, Some(("relay.example.test", 52020)));
             assert!(child.status().unwrap().success());
         }
+    }
+
+    #[test]
+    fn session_handoff_uses_sdk_compatible_path_to_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("voice-test.bin");
+        std::fs::write(&file, b"test").unwrap();
+        let canonical = std::fs::canonicalize(&file).unwrap();
+        let handoff = sdk_session_path(dir.path(), &canonical).unwrap();
+        assert_eq!(handoff, file);
+        assert_eq!(std::fs::canonicalize(handoff).unwrap(), canonical);
+        assert!(sdk_session_path(Path::new("relative"), &canonical).is_err());
+        assert!(sdk_session_path(dir.path().parent().unwrap(), &canonical).is_err());
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("voice-test.bin"), b"other").unwrap();
+        assert!(sdk_session_path(other.path(), &canonical).is_err());
     }
 
     #[test]
