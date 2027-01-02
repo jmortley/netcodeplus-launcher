@@ -278,6 +278,16 @@ enum Fault {
     TooLong,
 }
 
+/// A new folder, under the name the launcher resolves it to. The system's own for
+/// temporary files can be a short one (`RUNNER~1`), and what is compared with it
+/// here would be another.
+fn temp_folder() -> tempfile::TempDir {
+    let real = fs::canonicalize(std::env::temp_dir()).expect("a folder");
+    let text = real.to_str().expect("text");
+    let plain = text.strip_prefix(r"\\?\").unwrap_or(text);
+    tempfile::tempdir_in(plain).expect("a folder")
+}
+
 type Hook = Box<dyn FnOnce(&Arc<Downloads<Fake>>) + Send>;
 
 #[derive(Default)]
@@ -767,7 +777,7 @@ impl Rig {
             room: Some(1 << 40),
             ..State::default()
         };
-        let dir = Arc::new(tempfile::tempdir().expect("a folder"));
+        let dir = Arc::new(temp_folder());
         Self::start_launcher(state, dir, Some(trust(keys())), target).await
     }
 
@@ -2235,7 +2245,7 @@ async fn an_older_release_is_refused_for_good() {
 
 #[tokio::test(start_paused = true)]
 async fn a_build_without_the_keys_downloads_nothing() {
-    let dir = Arc::new(tempfile::tempdir().expect("a folder"));
+    let dir = Arc::new(temp_folder());
     let state = State {
         players: HashMap::from([(TOKEN.to_string(), "Player One")]),
         stored: Some(TOKEN.to_string()),
@@ -2820,7 +2830,7 @@ async fn the_views_the_page_is_tested_with_are_the_real_ones() {
     sign_out(&rig.downloads);
     keep("locked", now(&rig));
 
-    let dir = Arc::new(tempfile::tempdir().expect("a folder"));
+    let dir = Arc::new(temp_folder());
     let state = State {
         players: HashMap::from([(TOKEN.to_string(), "Player One")]),
         stored: Some(TOKEN.to_string()),
