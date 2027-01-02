@@ -27,6 +27,13 @@ import { initUt4Mouse } from "./ut4-mouse-card";
 import { UFC_DISCORD } from "./ut2004-view";
 import { connectFriendMatch, type FriendMatchEndpoint } from "./friend-join";
 import { friendsCardHtml, friendsListHtml, type FriendsListResult } from "./friends-view";
+import {
+  VOICE_SOURCE_LINK_ID,
+  VOICE_SOURCE_URL,
+  voiceServerNoticeHtml,
+  voiceServerNoticeText,
+  voiceSourceLineHtml,
+} from "./voice-notice";
 
 interface UtInstall {
   root: string;
@@ -6164,6 +6171,8 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
     section.innerHTML = `
       <div class="game-install">
         <div><strong>Convergence: voice and game enhancements${version}</strong> — ${stale ? "an existing installation needs to be restored before this offer can be installed." : "optional community voice chat and an in-game speaking overlay with player names and team colors."}</div>
+        ${voiceServerNoticeHtml()}
+        ${voiceSourceLineHtml()}
         <div class="src">The launcher downloads and verifies the signed package. It backs up the existing Vivox SDK and any existing version DLL, including adjacent <code>.original</code> copies, before installing the replacement DLLs. Protected folders use a Windows administrator prompt for this file operation only.</div>
         ${stale ? '<div class="warn">The installed Convergence version no longer matches the current signed offer. Restore the previous DLLs first; after that, this card will offer the current version.</div>' : '<div class="src">Launcher-managed voice is available only when the signed offer contains the tested session-compatible DLL and the ticket service passes its live configuration check.</div>'}
         <div class="game-install-actions">${!stale && status.offered ? '<button id="convergence-install" type="button">Download &amp; install</button>' : ""}${stale && status.offered ? '<button id="convergence-update" type="button">Update to current offer</button>' : ""}${stale ? '<button id="convergence-uninstall" type="button" class="link-btn">Restore previous DLLs</button>' : ""}</div>
@@ -6180,12 +6189,15 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
       .getElementById("convergence-uninstall")
       ?.addEventListener("click", () => void doConvergenceUninstall(root));
     wireConvergenceVoiceToggle(status);
+    wireConvergenceSourceLink();
     return;
   }
   section.innerHTML = `
     <div class="game-install">
       <div><strong>Convergence: voice and game enhancements${version}</strong> ${status.preview ? '<span class="warn">Local preview only — not a signed install; Play requires a signed offer and installation evidence.</span>' : '<span class="ok">✓ signed install verified</span>'}</div>
       <div class="src">Community voice chat and an in-game speaking overlay with player names and team colors are installed together.</div>
+      ${voiceServerNoticeHtml()}
+      ${voiceSourceLineHtml()}
       <label class="discord-rpc-toggle"><input id="convergence-voice-enabled" type="checkbox"${
         state.convergenceVoice ? " checked" : ""
       }${state.convergenceVoice || status.session_mode_supported ? "" : " disabled"} /> Request Convergence voice${status.session_mode_supported ? "" : " (unsupported DLL)"}</label>
@@ -6197,6 +6209,13 @@ async function upgradeConvergenceSection(root: string): Promise<void> {
     .getElementById("convergence-uninstall")
     ?.addEventListener("click", () => void doConvergenceUninstall(root));
   wireConvergenceVoiceToggle(status);
+  wireConvergenceSourceLink();
+}
+
+function wireConvergenceSourceLink(): void {
+  document
+    .getElementById(VOICE_SOURCE_LINK_ID)
+    ?.addEventListener("click", () => openExternal(VOICE_SOURCE_URL));
 }
 
 function wireConvergenceVoiceToggle(status: ConvergenceStatus): void {
@@ -6249,7 +6268,9 @@ async function doConvergenceUpdate(root: string): Promise<void> {
 
 async function doConvergenceInstall(root: string): Promise<void> {
   const ok = await confirm(
-    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. Managed voice remains opt-in and verifies the ticket service before each voice launch. UT4 must be closed during install.",
+    "Install Convergence voice and game enhancements? The launcher will verify the signed package, back up the existing Vivox SDK and any existing version DLL, and install the voice SDK and speaking overlay. Managed voice remains opt-in and verifies the ticket service before each voice launch. " +
+      voiceServerNoticeText() +
+      " UT4 must be closed during install.",
     { title: "Install Convergence", kind: "warning", okLabel: "Download & install", cancelLabel: "Cancel" },
   );
   if (!ok) return;

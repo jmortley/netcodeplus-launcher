@@ -237,6 +237,17 @@ button:active {
 .game-install-actions {
   margin-top: 8px;
 }
+/* Who runs the voice server: normal text colour, not the dim helper text, so it
+   is read before the Install button or the voice checkbox is used. */
+.voice-server-notice {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--orange);
+  background: var(--row-sep);
+  color: var(--txt);
+  font-size: 0.9em;
+  line-height: 1.45;
+}
 .game-progress {
   height: 8px;
   background: rgba(255, 255, 255, 0.1);
