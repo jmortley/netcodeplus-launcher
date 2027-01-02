@@ -101,12 +101,14 @@ fn local_preview_entry() -> ncp_manifest::ConvergenceEntry {
         vivox_dll_sha256: digest(
             "157743E125F8DEC36CB645C66295DCBB01FEB8A864AC28C3266A6EA2C587970C",
         ),
+        // The game's own Vivox DLL (UT4 build 3525360), the only file an
+        // install may back up and later put back.
         approved_original_vivox_sha256: vec![digest(
-            "D20E2C41624A0722B14DF77E44B3B812120741697B3A6E37D2577416FB7B9E91",
+            "E9922005BC604965CE578FE763066CCD67349AA3085324D3F060E78E343B3228",
         )],
-        approved_version_dll_sha256: vec![digest(
-            "362679F9405B9CAAEDF2D7F4C7DFE20604E74D048A143FFDEDABD3BB98133C74",
-        )],
+        // No earlier launcher-managed overlay exists, and a stock game has no
+        // `version.dll` in this folder.
+        approved_version_dll_sha256: Vec::new(),
     }
 }
 
