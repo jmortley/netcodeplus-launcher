@@ -276,8 +276,9 @@ async fn an_installed_game_gets_only_the_two_small_files() {
         assert!(verified.get("archive_sha256").is_none());
 
         // The list is done, and there is one copy of what it was.
-        let own = "[UTPUGS_STATS]\r\nSendStats=False\r\n".to_string();
-        assert!(rig.mod_ini().starts_with(own.trim_end()));
+        // Its lines end the way this system's do.
+        let own = ["[UTPUGS_STATS]", "SendStats=False"];
+        assert!(rig.mod_ini().lines().take(2).eq(own));
         assert_eq!(rig.mod_ini().matches(MODELS).count(), 1);
         let profile = tree(&rig.dir.path().join("profiles"));
 
