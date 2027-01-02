@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeDevCommand": "npm run dev:season",
+    "beforeBuildCommand": "npm run build:season",
+    "features": ["ut99", "ut2004", "season"]
+  }
+}

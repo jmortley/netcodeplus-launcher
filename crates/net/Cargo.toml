@@ -26,4 +26,7 @@ futures-util = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true }
 wiremock = { workspace = true }
+# What the HTTP libraries log, to check that a secret link is not in it. Already
+# in the build through reqwest.
+log = "0.4"
 tempfile = { workspace = true }

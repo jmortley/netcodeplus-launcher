@@ -28,6 +28,12 @@ tauri-build = { version = "2", features = [] }
 ut99 = ["ncp-host/ut99", "ncp-manifest/ut99", "dep:tracing"]
 # The UT2004 tab, turned on beside `ut99` for Windows builds the same way.
 ut2004 = ["ut99", "ncp-host/ut2004", "ncp-manifest/ut2004"]
+# Private season access (src/season): Discord sign-in through ut4stats. No
+# release has it; `tauri.season.conf.json` turns it on for a local test build
+# (docs/SEASON-SIGN-IN.md). It is not a permission: the server decides that.
+# Its downloads (src/season/download) use the inventory format of the manifest
+# crate and the download folder of the host crate, each behind its own feature.
+season = ["dep:tokio", "ncp-host/season", "ncp-manifest/season"]
 
 [dependencies]
 tauri = { version = "2", features = [] }
@@ -76,6 +82,10 @@ ncp-planner = { path = "../crates/planner" }
 # over the `tracing` the library crates already use. Only with `ut99`.
 tracing = { workspace = true, optional = true }
 
+# The waits, and what tells a running download to stop (src/season). Only with
+# `season`; already in the build through tauri, so it adds no new crate.
+tokio = { workspace = true, features = ["sync", "time"], optional = true }
+
 # Verifies update-manifest signatures against the compiled-in trust root
 # (src/trust_root.rs). Same version the manifest crate uses, so the PublicKey
 # type matches across the F1 verification path.
@@ -90,13 +100,16 @@ semver = { workspace = true }
 # (src/ut99.rs tests). Versions come from the workspace table.
 [dev-dependencies]
 minisign = { workspace = true }
-# Test-only: drive two session refreshes on one thread (src/auth.rs tests).
-# Already in the build through tauri; this adds no new crate.
-tokio = { workspace = true }
+# Test-only: drive two session refreshes on one thread (src/auth.rs tests), and
+# a clock the season download tests can move (`test-util`). Already in the build
+# through tauri; this adds no new crate.
+tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 fips205 = { workspace = true }
 rand_core = { workspace = true }
 base64 = { workspace = true }
+# Test-only: name the season's test files (src/season/download/tests.rs).
+sha2 = { workspace = true }
 # Test-only: the UT99 Repair test (src/ut99/content.rs) downloads one of PG's
 # files, which arrive as a zip. Same version and features as ncp-host's, so
 # it adds no new crate to the build.

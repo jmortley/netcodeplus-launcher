@@ -1,0 +1,29 @@
+{
+  "purpose": "ut4-season-client",
+  "channel": "elim-s6",
+  "schema_version": 1,
+  "sequence": 1,
+  "build_id": "s6-2027.01.04-1",
+  "compatibility": 600,
+  "map_set": "s6-maps-1",
+  "generated_at": "2027-01-04T18:00:00Z",
+  "expires_at": "2027-04-30T00:00:00Z",
+  "min_launcher_version": "2.0.1",
+  "files": [
+    {
+      "path": "UnrealTournament/Binaries/Win64/UnrealTournament.exe",
+      "sha256": "6f0c1d3c1f0e4d0b7a55f0a9b1f7d1c0c2a4c9f5f3f1a5b6c7d8e9f0a1b2c3d4",
+      "size_bytes": 92274688
+    },
+    {
+      "path": "UnrealTournament/Content/Paks/base.pak",
+      "sha256": "0b9c2625dc21ef05f6ad4ddf47c5f203837aa32c0d1f2e3a4b5c6d7e8f901234",
+      "size_bytes": 6442450944
+    },
+    {
+      "path": "UnrealTournament/Content/Paks/season.pak",
+      "sha256": "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f5a6b7c8d",
+      "size_bytes": 157286400
+    }
+  ]
+}

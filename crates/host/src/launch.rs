@@ -241,7 +241,7 @@ const ADDON_CONTROL_ENV: [&str; 4] = [
 /// Stop `command`'s child inheriting any of [`ADDON_CONTROL_ENV`]. Call it
 /// before adding the caller's own variables, so a value the caller passes on
 /// purpose still reaches the child.
-fn drop_addon_env(command: &mut std::process::Command) {
+pub(crate) fn drop_addon_env(command: &mut std::process::Command) {
     for name in ADDON_CONTROL_ENV {
         command.env_remove(name);
     }

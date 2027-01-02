@@ -11,6 +11,12 @@ description = "Host-system I/O for the NetcodePlus launcher: persistent state fi
 [lints]
 workspace = true
 
+# Starts itself as the game, so it reads its own arguments.
+[[test]]
+name = "season_start"
+harness = false
+required-features = ["season"]
+
 [features]
 # Unreal Tournament (1999) install support: every UT99 module of this crate
 # (`ut99`, `sens`). Off by default, so a build without the UT99 tab carries
@@ -27,6 +33,16 @@ ut99 = [
 # Unreal Tournament 2004 support (`ut2004`). Reuses the UT99 modules' ini
 # editor, verified file reads and commit helpers, so it turns those on too.
 ut2004 = ["ut99", "ncp-manifest/ut2004"]
+# The folder private season downloads are kept in (`vault`), and the game that
+# is installed from them (`season`). Only the launcher's `season` feature turns
+# it on, which no release has. On Windows it also turns on what
+# `IsWow64Process2` needs, for the one question what kind of PC this is
+# (`season::platform`).
+season = [
+    "ncp-manifest/season",
+    "dep:tar",
+    "windows-sys/Win32_System_SystemInformation",
+]
 
 [dependencies]
 ncp-planner = { path = "../planner" }
@@ -59,6 +75,9 @@ sha2 = { workspace = true }
 # Directory tree of the UT99 GOTY CD image (`ut99::iso`). Only the parsing;
 # name checks, extent bounds and the file copy stay in our code.
 hadris-iso = { workspace = true, optional = true }
+# The season game's Linux package (`season::unpack`). Reading only; which entry
+# may go where is decided in our code, as for ZIP files.
+tar = { workspace = true, optional = true }
 # Looks an old install's renderer binary up in ACE's file list, which lists
 # builds by MD5 (`ut99::import::look`). Identification only.
 md-5 = { workspace = true, optional = true }
@@ -74,6 +93,11 @@ winreg = { workspace = true }
 # One FFI call (SetProcessAffinityMask) for CPU-affinity pinning in
 # `launch`, behind a documented `#[allow(unsafe_code)]`.
 windows-sys = { workspace = true }
+
+# How much room a drive has, and whether programs may run from it (`disk`,
+# `season::platform`).
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
 
 [dev-dependencies]
 ncp-manifest = { path = "../manifest" }

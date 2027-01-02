@@ -50,6 +50,20 @@ pub(crate) fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     Err(last)
 }
 
+/// `op`, with the tries and waits of [`rename_with_retry`].
+#[cfg(feature = "season")]
+pub(crate) fn retrying<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for delay in [50, 100, 200, 400, 800] {
+        match op() {
+            Err(e) if is_transient_lock(&e) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            done => return done,
+        }
+    }
+    op()
+}
+
 /// Wrap an `io::Error` with which step failed and on which path, so a bare
 /// "Access is denied" becomes actionable ("move pak into place: <path>: …").
 pub(crate) fn annotate(e: io::Error, step: &str, path: &Path) -> io::Error {
