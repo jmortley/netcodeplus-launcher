@@ -75,8 +75,19 @@ verifiable end to end** (no bundled secrets, no telemetry, source public), so
   baseline (FPS cap, gamma, render cvars, OpenAL, async-loading toggle). It
   **backs up your ini first** and never touches your login/online settings;
   one-click restore. Also silently repairs the master-server config that a known
-  UT4 bug occasionally wipes, and points you to optional community add-ons
+  UT4 bug occasionally wipes, adds one line that turns off the game's leftover
+  service-metrics reporting to Epic (`bEnableDefaultServiceTracker=False` under
+  `[OnlineSubsystemMcp]`; a value you set yourself is kept, and a read-only
+  ini is left alone), and points you to optional community add-ons
   (UltiCross crosshairs, UT4-OpenAL) without ever installing them silently.
+  A signed manifest can also offer the optional Convergence package; managed
+  voice remains separately opt-in, accepts only an approved session-compatible
+  DLL, verifies the live ticket-service configuration, and falls back to the
+  normal game launch if voice enrollment is unavailable. UT4's Voice Chat
+  checkbox is the global control: off mutes capture and every player, and on
+  restores both without restarting the game. The bridge starts ready to transmit
+  only because UT4 may omit its initial microphone-state event; that default
+  never overrides the checkbox.
 - **News + Discord** — community announcements and one-click invites.
 
 ## Install & run
@@ -125,8 +136,9 @@ The whole point of the project. The trust model:
   ([`docs/UT2004-PUBLISHING.md`](docs/UT2004-PUBLISHING.md)).
 - **Your credentials stay yours.** Your password is never stored. The login
   refresh token lives in the **Windows Credential Manager** only — never in a
-  config file, never synced to OneDrive. Each launch mints a short-lived
-  exchange code for the game.
+  config file, never synced to OneDrive. Optional managed voice uses only an
+  HTTPS ticket-service URL carried by the signed Convergence manifest. Each
+  launch mints a short-lived exchange code for the game.
 - **Hardened runtime.** TLS pins bundled roots (rustls + webpki) rather than
   trusting the OS store; a strict CSP and minimal dependency surface
   (vanilla TypeScript front end); the Rust workspace denies `unsafe` code with

@@ -206,6 +206,12 @@ async fn fetch_signed_manifest(
     ),
     String,
 > {
+    #[cfg(feature = "dev-manifest")]
+    if let Some(local) = dev_manifest_files() {
+        let (json, signatures) = local?;
+        return verify_signed_manifest(json, signatures, min_sequence);
+    }
+
     // Fetch the manifest JSON and its detached signatures. All are small; the
     // bounded fetch caps the body so a hostile host cannot stream us gigabytes.
     // The URLs are untrusted — the signature is the gate.
@@ -228,7 +234,53 @@ async fn fetch_signed_manifest(
     .await
     .map_err(|e| e.to_string())?;
     let signatures = ncp_manifest::ManifestSignatures { minisig, slh_dsa };
+    verify_signed_manifest(json, signatures, min_sequence)
+}
 
+/// The manifest and both signatures from the folder `NCP_DEV_MANIFEST_DIR`
+/// names, or `None` when the variable is unset. Only in a build with the
+/// `dev-manifest` feature, which no release has. The caller verifies the
+/// files exactly as it verifies a download.
+#[cfg(feature = "dev-manifest")]
+fn dev_manifest_files() -> Option<Result<(String, ncp_manifest::ManifestSignatures), String>> {
+    let dir = std::path::PathBuf::from(std::env::var_os("NCP_DEV_MANIFEST_DIR")?);
+    Some(read_manifest_files(&dir))
+}
+
+#[cfg(feature = "dev-manifest")]
+fn read_manifest_files(
+    dir: &std::path::Path,
+) -> Result<(String, ncp_manifest::ManifestSignatures), String> {
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .map_err(|e| format!("local test manifest: cannot read {name}: {e}"))
+    };
+    let json = read("manifest.json")?;
+    let signatures = ncp_manifest::ManifestSignatures {
+        minisig: read("manifest.json.minisig")?,
+        slh_dsa: read("manifest.json.slhdsa")?,
+    };
+    eprintln!(
+        "[dev-manifest] using the local manifest in {} (still signature-checked)",
+        dir.display()
+    );
+    Ok((json, signatures))
+}
+
+/// Verify a manifest and its signatures against the compiled-in trust root.
+/// The one check every manifest passes through, wherever its bytes came from.
+fn verify_signed_manifest(
+    json: String,
+    signatures: ncp_manifest::ManifestSignatures,
+    min_sequence: u64,
+) -> Result<
+    (
+        ncp_manifest::Manifest,
+        String,
+        ncp_manifest::ManifestSignatures,
+    ),
+    String,
+> {
     // Verify signature-first, then all invariants, against the trust root.
     // `min_sequence` arms the replay/downgrade defense; the current launcher
     // version arms the min-launcher gate.
@@ -2639,5 +2691,72 @@ mod live_channel {
         let err =
             tauri::async_runtime::block_on(fetch_signed_manifest(manifest.sequence + 1)).err();
         assert!(err.is_some(), "an older sequence must be refused");
+    }
+}
+
+/// The `dev-manifest` test switch: it changes where the bytes come from and
+/// nothing about what is trusted.
+#[cfg(all(test, feature = "dev-manifest"))]
+mod dev_manifest_tests {
+    use super::{read_manifest_files, verify_signed_manifest};
+
+    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn reads_the_three_files_byte_for_byte() {
+        let dir = folder(&[
+            ("manifest.json", "{\r\n  \"sequence\": 1\r\n}\r\n"),
+            ("manifest.json.minisig", "sig one\n"),
+            ("manifest.json.slhdsa", "sig two\n"),
+        ]);
+        let (json, signatures) = read_manifest_files(dir.path()).unwrap();
+        assert_eq!(json, "{\r\n  \"sequence\": 1\r\n}\r\n");
+        assert_eq!(signatures.minisig, "sig one\n");
+        assert_eq!(signatures.slh_dsa, "sig two\n");
+    }
+
+    #[test]
+    fn a_missing_signature_file_is_an_error_naming_it() {
+        let dir = folder(&[
+            ("manifest.json", "{}"),
+            ("manifest.json.minisig", "sig one\n"),
+        ]);
+        let err = read_manifest_files(dir.path()).err().unwrap();
+        assert!(err.contains("manifest.json.slhdsa"), "{err}");
+    }
+
+    #[test]
+    fn an_unsigned_local_manifest_is_refused() {
+        let dir = folder(&[
+            ("manifest.json", "{\"schema_version\": 1}"),
+            ("manifest.json.minisig", "not a signature\n"),
+            ("manifest.json.slhdsa", "not a signature\n"),
+        ]);
+        let (json, signatures) = read_manifest_files(dir.path()).unwrap();
+        assert!(verify_signed_manifest(json, signatures, 0).is_err());
+    }
+
+    /// Point `NCP_DEV_MANIFEST_DIR` at a folder holding a really signed
+    /// manifest (a copy of the published three files will do) and run:
+    ///
+    /// ```text
+    /// cargo test -p netcodeplus-launcher --features dev-manifest --lib dev_manifest -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs NCP_DEV_MANIFEST_DIR set to a folder with a signed manifest"]
+    fn a_signed_local_manifest_verifies_like_a_download() {
+        let (manifest, ..) =
+            tauri::async_runtime::block_on(super::fetch_signed_manifest(0)).unwrap();
+        println!("local manifest seq {} verified", manifest.sequence);
+        let err =
+            tauri::async_runtime::block_on(super::fetch_signed_manifest(manifest.sequence + 1))
+                .err();
+        assert!(err.is_some(), "the replay floor still applies");
     }
 }

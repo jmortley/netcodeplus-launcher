@@ -90,9 +90,9 @@ lnk = { workspace = true }
 mslnk = { workspace = true }
 # Detect/clear the game exe's "Run as administrator" compat flag (the os-740 fix).
 winreg = { workspace = true }
-# One FFI call (SetProcessAffinityMask) for CPU-affinity pinning in
-# `launch`, behind a documented `#[allow(unsafe_code)]`.
-windows-sys = { workspace = true }
+# SetProcessAffinityMask in `launch`, behind a documented `#[allow(unsafe_code)]`.
+# Process enumeration also refuses DLL changes while UT4 is running.
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp"] }
 
 # How much room a drive has, and whether programs may run from it (`disk`,
 # `season::platform`).
@@ -101,3 +101,9 @@ rustix = { workspace = true }
 
 [dev-dependencies]
 ncp-manifest = { path = "../manifest" }
+base64 = { workspace = true }
+chrono = { workspace = true }
+fips205 = { workspace = true }
+minisign = { workspace = true }
+minisign-verify = { workspace = true }
+rand_core = { workspace = true }

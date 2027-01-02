@@ -1,0 +1,30 @@
+/* UT4 Settings, mouse sensitivity calculator (src/ut4-mouse-card.ts).
+   Scoped to #ut4-mouse; the boxes take .controls' look from styles.css. */
+#ut4-mouse .ut4-mouse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 12px;
+  /* A label that wraps must not push its box below its neighbours'. */
+  align-items: end;
+}
+#ut4-mouse .ut4-mouse-grid :is(input, select) {
+  max-width: none;
+  min-width: 0;
+}
+#ut4-mouse .src {
+  margin: 0;
+  color: var(--txt-dim);
+  font-size: 13px;
+}
+#ut4-mouse summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent-hi);
+}
+#ut4-mouse details .ut4-mouse-grid {
+  margin: 12px 0;
+}
+#ut4-mouse :focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 3px;
+}

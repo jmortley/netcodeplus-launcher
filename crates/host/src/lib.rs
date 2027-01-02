@@ -1,12 +1,14 @@
 //! Host-system I/O for the NetcodePlus launcher.
 //!
 //! This is the first crate in the workspace that touches the
-//! filesystem. It owns two narrow concerns:
+//! filesystem. It owns narrow concerns:
 //!
 //! - [`state`]: read and write the persistent launcher state file
 //!   (`installed.json`-style), with atomic write semantics.
 //! - [`install`]: detect a local UT4 install and validate that a
 //!   candidate root looks plausible.
+//! - [`convergence_install`]: install and restore the optional, signed
+//!   Convergence DLL package with transaction backups.
 //!
 //! Network I/O lives elsewhere (HTTPS fetch, pak download —
 //! later phases); UI lives in the Tauri shell. This crate is purely
@@ -16,6 +18,7 @@
 
 pub mod compat;
 pub mod config;
+pub mod convergence_install;
 pub mod disk;
 pub mod dotnet;
 pub mod editor;
