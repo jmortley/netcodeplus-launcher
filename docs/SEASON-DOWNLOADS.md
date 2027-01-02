@@ -7,10 +7,10 @@ it. Downloads can be paused and go on after a restart. On Windows the player pic
 what it draws with. Settings of UT4 4.15 can be imported.
 
 It has its own folders for downloads, games and settings. The installed UT4, its
-plugins, settings and sign-in are never touched. Like the sign-in, it exists only
-in builds with the `season` feature and the `season` Vite mode.
+plugins, settings and sign-in are never touched. Like the sign-in, it is in builds with
+the `season` feature and the `season` Vite mode, which releases have since 2.2.0.
 
-The private build uses the launcher's existing public keys in
+It uses the launcher's existing public keys in
 `src-tauri/src/trust_root.rs`. Sign-in still requires approval through ut4stats.
 Installations also require a signed season release and its private R2 objects.
 
@@ -628,22 +628,17 @@ credential store, and no game is run.
 
 ## Building
 
-Windows, with the season (and the UT99 and UT2004 tabs, as in the normal build):
-
-```powershell
-npm run tauri build -- --no-bundle --config src-tauri/tauri.season.conf.json
-```
-
-Linux, on a 64-bit Linux with the packages `.github/workflows/ci.yml` installs, with the
-season alone:
+As any release, with `npm ci` and then:
 
 ```bash
-npm ci
-npm run tauri build -- --no-bundle --config src-tauri/tauri.season-linux.conf.json
+npm run tauri build -- --no-bundle
 ```
 
-Both make `target/release/netcodeplus-launcher`. The public builds in `ci.yml` use
-neither file.
+`src-tauri/tauri.conf.json` turns the season on, and `tauri.windows.conf.json` the UT99 and
+UT2004 tabs beside it. Linux needs a 64-bit system with the packages
+`.github/workflows/ci.yml` installs. The result is `target/release/netcodeplus-launcher`.
+`ci.yml` checks that both systems' builds have the season. Plain `cargo` commands and
+`npm run build` leave it out.
 
 ## Checklist for a live test
 

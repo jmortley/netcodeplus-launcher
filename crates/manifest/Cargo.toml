@@ -18,7 +18,7 @@ ut99 = []
 # The UT2004 tab's manifest (`ut2004`). Shares the UT99 manifest's download type.
 ut2004 = ["ut99"]
 # The private season release's inventory (`season`). Off by default; turned on
-# by the launcher's `season` feature, which no release has.
+# by the launcher's `season` feature.
 season = ["dep:sha2"]
 
 [dependencies]

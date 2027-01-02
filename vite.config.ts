@@ -5,7 +5,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async ({ mode }) => ({
-  // Private season access (docs/SEASON-SIGN-IN.md): only with `--mode season`.
+  // Private season access (docs/SEASON-SIGN-IN.md): only with `--mode season`,
+  // which the release build uses.
   define: { __SEASON_BUILD__: JSON.stringify(mode === "season") },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

@@ -8804,7 +8804,7 @@ void initUt2004({
   },
 });
 wireOnboardingReset();
-// Private season access is only in builds made with `npm run build:season`
-// (docs/SEASON-SIGN-IN.md). Anywhere else Vite leaves the import out.
+// Private season access is in builds made with `npm run build:season`, as
+// releases are (docs/SEASON-SIGN-IN.md). Otherwise Vite leaves the import out.
 declare const __SEASON_BUILD__: boolean;
 if (__SEASON_BUILD__) void import("./season").then((season) => season.initSeason());

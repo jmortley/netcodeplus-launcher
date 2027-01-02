@@ -94,10 +94,23 @@ you can verify every claim here against the code.
   if you want, when you report a problem. Values of passwords and tokens are
   masked.
 
+- **Private season access** (only if you use it) — your season session, a token
+  that lasts about an hour, is kept in the system's credential store (on Windows
+  the Credential Manager) under the service name `netcodeplus-launcher`, apart from
+  your UT4 login. The launcher never sees your Discord password. Next to
+  `state.json` are `season-elim-s6-accepted.json` (the newest season release it has
+  accepted), `season-elim-s6-install.json` (the folder you chose and what was checked
+  there) and `season-elim-s6-prefs.json` (your renderer choice). Downloads are kept in
+  `%LOCALAPPDATA%\org.netcodeplus.launcher\season-elim-s6`, the game in `UT4-Season6`
+  in the folder you chose, and its settings, with backups of what an import replaced,
+  in `%LOCALAPPDATA%\UT4-Season6`. Settings of your other UT4 are read on this
+  computer only, and nothing of them is uploaded.
+
 To clear local data: **Sign out** in the launcher (deletes the refresh token and
-cached account info), **unlink** your ut4stats profile / clear your PUG token in
-the UI, and/or delete `state.json` (and `ut99-state.json`, `ut2004.json` and
-`ut2004-backups`).
+cached account info), **Sign out** under Private access (deletes the season
+session), **unlink** your ut4stats profile / clear your PUG token in
+the UI, and/or delete `state.json` (and `ut99-state.json`, `ut2004.json`,
+`ut2004-backups` and the season files above).
 
 ## Optional Convergence add-on
 
@@ -166,6 +179,8 @@ DLLs remain installed.
 | **Microsoft** (`download.visualstudio.microsoft.com`) | Only when you click Install runtime; during Install, Update or Clean reinstall when the 64-bit game needs the Visual C++ runtime and your PC does not have it; or during a Repair that has to make the game's files again while your PC lacks it, and only after you agree to it in Repair | Nothing about you — a plain `GET` of Microsoft's installer, which must match a digest built into the launcher. |
 | **UT4 master server** (`master-ut4.timiimit.com`) | When you sign in, launch, open the Servers tab, load or refresh Friends, resolve player names, or join a friend's match | Your username + password **once** at sign-in (over TLS); authenticated operations use a rotating refresh token and access token. Friends requests send your account ID and request your friends and their account names; match presence is fetched anonymously. Joining also sends your account ID and the selected match ID to the master server. The server browser list is fetched anonymously. |
 | **ut4stats.com** | When you view your stats (if linked), when you open Wrapped, or on startup for News and to check whether a yearly recap exists | Your public ut4stats player id when fetching your own stats; your UT4 account id (the same public id) when fetching your own yearly recap; nothing identifying for News or the community recap. |
+| **Season access** (`ut4stats.com`) | Only if you click Sign in with Discord under Private access: then about every 5 seconds for up to 5 minutes, until you have finished in your browser. After that when you check for updates, download, install, verify, play or sign out there, and once on startup while a session is saved | The one-time code of that sign-in, then your season session (in a header, over HTTPS). You sign in on Discord's own page in your browser. ut4stats.com learns your Discord ID and username and whether you have the season's role in its Discord server, and keeps them with the times of your sign-ins and which game files you asked for, with your IP address. Your UT4 login is not sent. |
+| **Season game storage** (Cloudflare R2, `*.r2.cloudflarestorage.com`) | Only when you click Install, Update, Repair or Resume download under Game files | Nothing about you — `GET`s of game files over links that ut4stats.com makes for you and that expire. Each file is checked against the signed season release. The storage sees your IP address. |
 | **PUG bot** (`ut4stats.com`, launcher API) | Only if you've set a PUG launcher token — to join/leave/spectate and poll queue status (every few seconds while the token is set) | Your PUG launcher token (in a header, over HTTPS); the bot resolves your identity from it. |
 | **UT2004 community servers** | Only in builds with the UT2004 tab: when you open the tab, every 20 seconds while it is open, and when you click Refresh | Nothing about you — the game's own "who is playing" question, sent straight to each server listed in the tab. The server sees your IP address, as with any server browser. |
 | **UT2004 public server list** (`ut2004master.333networks.com`) | Only in builds with the UT2004 tab: when you open its Servers page, about once a minute while it is open, and when you click Refresh (at most once a minute). Up to 80 listed servers with players are then asked directly who is playing | Nothing about you — a plain `GET` of a public list, and the game's own "who is playing" question. Each server sees your IP address, as with any server browser. |

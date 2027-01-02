@@ -7,10 +7,11 @@ until when, and unlocks the private game
 or to Discord Rich Presence. The game that is installed there doesn't get the
 session, only the name that is suggested for the player in it.
 
-It is not in any release. The `season` feature and the `season` Vite mode put
-it into a build; without them neither the program nor the page contains it.
-That is about what ships, not about who may enter: **the server decides that**,
-at every sign-in and at every start with a saved session. Anyone can build this.
+Releases have it since 2.2.0. The `season` feature and the `season` Vite mode put
+it into a build, and the Tauri configuration turns both on; without them neither the
+program nor the page contains it. That is about what ships, not about who may enter:
+**the server decides that**, at every sign-in and at every start with a saved
+session. Anyone can build this.
 
 ## Build and run
 
@@ -18,19 +19,17 @@ From the repository root, on Windows:
 
 ```powershell
 npm ci
-npm run tauri build -- --no-bundle --config src-tauri/tauri.season.conf.json
+npm run tauri build -- --no-bundle
 .\target\release\netcodeplus-launcher.exe
 ```
 
 For development, with reloading:
 
 ```powershell
-npm run tauri dev -- --config src-tauri/tauri.season.conf.json
+npm run tauri dev
 ```
 
-`npm run tauri build -- --no-bundle` gives the normal launcher.
-
-The test build is the same app as the installed one, so:
+A build of your own is the same app as the installed one, so:
 
 - Close the installed launcher first (also in the tray). Otherwise the test
   build only brings that one to the front.

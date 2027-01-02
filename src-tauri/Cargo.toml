@@ -36,9 +36,10 @@ ut2004 = ["ut99", "ncp-host/ut2004", "ncp-manifest/ut2004"]
 # published.
 dev-manifest = []
 
-# Private season access (src/season): Discord sign-in through ut4stats. No
-# release has it; `tauri.season.conf.json` turns it on for a local test build
-# (docs/SEASON-SIGN-IN.md). It is not a permission: the server decides that.
+# Private season access (src/season): Discord sign-in through ut4stats, and the
+# season's own game (docs/SEASON-SIGN-IN.md). `tauri.conf.json` and
+# `tauri.windows.conf.json` turn it on, so releases since 2.2.0 have it; plain
+# cargo commands leave it off. It is not a permission: the server decides that.
 # Its downloads (src/season/download) use the inventory format of the manifest
 # crate and the download folder of the host crate, each behind its own feature.
 season = ["ncp-host/season", "ncp-manifest/season"]

@@ -140,8 +140,12 @@ jobs:
       - run: npm ci
       # What the UT99 tab sends its backend (tests/wire).
       - run: npm run test:wire
-      - name: Build AppImage + deb bundles
-        run: npm run tauri build -- --bundles appimage,deb
+      - name: Build AppImage + deb bundles and check they have the season
+        shell: bash
+        run: |
+          npm run tauri build -- --bundles appimage,deb
+          grep -q -a -F 'ut4stats.com/api/season/download/' target/release/netcodeplus-launcher \
+            || { echo "::error::the Linux build has no season"; exit 1; }
       # linuxdeploy over-bundles libwayland-client.so.0, which is on the
       # official AppImage excludelist: the bundled copy mismatches the host
       # Mesa/compositor on rolling distros (Arch/Fedora) and the launcher
@@ -246,3 +250,5 @@ jobs:
             || { echo "::error::the Windows build has no UT99 tab"; exit 1; }
           grep -q -a -F 'tampro.ut2k4.com' target/release/netcodeplus-launcher.exe \
             || { echo "::error::the Windows build has no UT2004 tab"; exit 1; }
+          grep -q -a -F 'ut4stats.com/api/season/download/' target/release/netcodeplus-launcher.exe \
+            || { echo "::error::the Windows build has no season"; exit 1; }

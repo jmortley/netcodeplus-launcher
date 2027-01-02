@@ -1,6 +1,6 @@
 //! Private season access: sign in with Discord through ut4stats.
 //!
-//! Only in builds made with the `season` feature, which no release has. The
+//! Only in builds made with the `season` feature, as releases are. The
 //! feature decides whether the section exists, never who may use it: that is
 //! the server's answer, asked for on every sign-in and every restore.
 //!

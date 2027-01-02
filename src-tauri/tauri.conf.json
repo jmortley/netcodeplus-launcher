@@ -4,10 +4,11 @@
   "version": "2.2.0",
   "identifier": "org.netcodeplus.launcher",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run dev:season",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "beforeBuildCommand": "npm run build:season",
+    "frontendDist": "../dist",
+    "features": ["season"]
   },
   "app": {
     "withGlobalTauri": false,
